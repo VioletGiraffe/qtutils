@@ -682,13 +682,13 @@ CLightningFastViewerWidget::HexColors CLightningFastViewerWidget::hexColors(cons
 	const bool darkBackground = palette.color(QPalette::Base).lightness() < 128;
 
 	return {
-		.null = palette.color(QPalette::Disabled, QPalette::Text),
+		.null = palette.color(QPalette::PlaceholderText),
 		.whitespace = darkBackground ? QColor(0x7F, 0xD0, 0x7F) : QColor(0x18, 0x78, 0x18),
 		.printable = palette.color(QPalette::Text),
 		.control = darkBackground ? QColor(0x6F, 0xD0, 0xD0) : QColor(0x10, 0x68, 0x68),
 		.nonAscii = darkBackground ? QColor(0xD8, 0xB0, 0x60) : QColor(0x8A, 0x5A, 0x00),
 		.filler = darkBackground ? QColor(0xD0, 0x80, 0xC0) : QColor(0x9A, 0x0F, 0x7A),
-		.separator = palette.color(QPalette::Disabled, QPalette::Text),
+		.separator = palette.color(QPalette::PlaceholderText),
 		.highlights = highlightColors(palette)
 	};
 }

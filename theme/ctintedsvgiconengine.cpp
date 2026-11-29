@@ -50,7 +50,7 @@ QColor CTintedSvgIconEngine::colorForMode(QIcon::Mode mode) const
 {
 	if (mode == QIcon::Disabled)
 	{
-		QColor c = QGuiApplication::palette().color(QPalette::Disabled, QPalette::WindowText);
+		QColor c = QGuiApplication::palette().color(QPalette::Active, QPalette::PlaceholderText);
 		c.setAlphaF(0.5f);
 		return c;
 	}

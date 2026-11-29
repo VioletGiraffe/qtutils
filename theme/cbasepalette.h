@@ -20,13 +20,14 @@ struct CBasePalette
 	QColor surface;     // content surfaces
 	QColor surfaceAlt;  // offset surface: secondary bars, alternating rows
 	QColor text;
-	QColor textDim;     // secondary text, placeholders, disabled states
+	QColor textDim;     // secondary text, placeholders
 	QColor button;
 	QColor accent;      // primary action and emphasis
 	QColor selectionBg;
 	QColor selectionFg;
 
 	// Derived - optional.
+	QColor textDisabled;  // text of disabled controls and unavailable items, on an ordinary surface
 	QColor border;        // default container outline
 	QColor borderSubtle;  // separators within one surface
 	QColor borderStrong;  // edges of interactive controls

@@ -36,6 +36,7 @@ void CStyleSheetTokens::addPalette(const CBasePalette& palette)
 	add(QStringLiteral("selectionBg"), palette.selectionBg);
 	add(QStringLiteral("selectionFg"), palette.selectionFg);
 
+	add(QStringLiteral("textDisabled"), palette.textDisabled);
 	add(QStringLiteral("border"), palette.border);
 	add(QStringLiteral("borderSubtle"), palette.borderSubtle);
 	add(QStringLiteral("borderStrong"), palette.borderStrong);

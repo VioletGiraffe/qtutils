@@ -9,6 +9,9 @@ RESTORE_COMPILER_WARNINGS
 
 CBasePalette resolvedPalette(CBasePalette p)
 {
+	if (!p.textDisabled.isValid())
+		p.textDisabled = ColorUtils::disabledTextOn(p.surface, p.text);
+
 	// Ordered: the border variants and buttonBorder read `border`, so it settles first.
 	if (!p.border.isValid())
 		p.border = ColorUtils::mix(p.surface, p.text, 0.16f);
@@ -66,9 +69,8 @@ QPalette qtPaletteFor(const CBasePalette& p)
 	palette.setColor(QPalette::ToolTipBase, p.surface);
 	palette.setColor(QPalette::ToolTipText, p.text);
 
-	palette.setColor(QPalette::Disabled, QPalette::WindowText, p.textDim);
-	palette.setColor(QPalette::Disabled, QPalette::Text, p.textDim);
-	palette.setColor(QPalette::Disabled, QPalette::ButtonText, p.textDim);
+	for (const QPalette::ColorRole role : { QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::PlaceholderText })
+		palette.setColor(QPalette::Disabled, role, p.textDisabled);
 
 	return palette;
 }

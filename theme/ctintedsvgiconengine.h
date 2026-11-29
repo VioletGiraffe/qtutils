@@ -19,7 +19,7 @@ RESTORE_COMPILER_WARNINGS
 // On-demand icon engine over a monochrome SVG: renders at each requested size and DPR rather than
 // scaling one rasterization, and resolves its colour per render, so icons follow a live theme change
 // with no invalidation - hand it a provider that reads the active theme, not a snapshot colour.
-// Disabled icons use the palette's disabled tone at half opacity; other modes draw the provided colour.
+// Disabled icons use the palette's placeholder text colour at half opacity; other modes draw the provided colour.
 class CTintedSvgIconEngine final : public QIconEngine
 {
 public:

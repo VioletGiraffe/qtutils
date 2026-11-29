@@ -55,6 +55,12 @@ namespace ColorUtils
 		return contrastRatio(Qt::black, fill) >= contrastRatio(Qt::white, fill) ? QColor{ Qt::black } : QColor{ Qt::white };
 	}
 
+	// 'text' faded into the 'fill' it is drawn on
+	[[nodiscard]] inline QColor disabledTextOn(const QColor& fill, const QColor& text)
+	{
+		return mix(text, fill, 0.45f);
+	}
+
 	// Hues spread around the colour wheel, in order of preference: yellow, magenta, green, cyan
 	inline constexpr std::array<int, 4> spreadHues{ 60, 300, 120, 180 };
 
