@@ -9,6 +9,7 @@ HEADERS += \
     $$PWD/cfindbar.h \
     $$PWD/cfindmatchespopup.h \
     $$PWD/findresult.h \
+    $$PWD/searchinterfaces.h \
     $$PWD/cclickablelabel.h \
     $$PWD/cplaintexteditwithlinenumbers.h \
     $$PWD/ctexteditwithlinenumbers.h \
@@ -32,6 +33,7 @@ SOURCES += \
     $$PWD/cfadingnotice.cpp \
     $$PWD/cfindbar.cpp \
     $$PWD/cfindmatchespopup.cpp \
+    $$PWD/searchinterfaces.cpp \
     $$PWD/cclickablelabel.cpp \
     $$PWD/cplaintexteditwithlinenumbers.cpp \
     $$PWD/layouts/cflowlayout.cpp \

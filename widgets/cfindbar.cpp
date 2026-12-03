@@ -24,13 +24,10 @@ RESTORE_COMPILER_WARNINGS
 #include <chrono>
 #include <utility>
 
-CFindBar::CFindBar(HostFunctions hostFunctions, const Keys& keys, QString settingsRootKey, QWidget* parent) :
+CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 	QFrame(parent),
-	_hostFunctions{ std::move(hostFunctions) },
 	_settingsRootKey{ std::move(settingsRootKey) }
 {
-	assert_r(_hostFunctions.findText && _hostFunctions.findRegex);
-
 	const auto createAction = [this](const QString& text, const QKeySequence& key, auto onTriggered) {
 		auto* action = new QAction{ text, this };
 		action->setShortcut(key);
@@ -75,14 +72,10 @@ CFindBar::CFindBar(HostFunctions hostFunctions, const Keys& keys, QString settin
 	_countLabel = new QLabel;
 	layout->addWidget(_countLabel);
 
-	if (_hostFunctions.listText || _hostFunctions.listRegex)
-	{
-		assert_r(_hostFunctions.describeMatch && _hostFunctions.selectMatch);
-		const QString text = tr("Show &list") + QStringLiteral(" ≡");
-		_listMatchesButton = addToolButton(text, tr("List the matches found so far (%1)").arg(QKeySequence::mnemonic(text).toString(QKeySequence::NativeText)));
-		_listMatchesButton->setEnabled(false);
-		connect(_listMatchesButton, &QToolButton::clicked, this, &CFindBar::openMatchList);
-	}
+	const QString listMatchesText = tr("Show &list") + QStringLiteral(" ≡");
+	_listMatchesButton = addToolButton(listMatchesText, tr("List the matches found so far (%1)").arg(QKeySequence::mnemonic(listMatchesText).toString(QKeySequence::NativeText)));
+	_listMatchesButton->setEnabled(false);
+	connect(_listMatchesButton, &QToolButton::clicked, this, &CFindBar::openMatchList);
 
 	_statusLabel = new QLabel;
 
@@ -129,6 +122,12 @@ CFindBar::CFindBar(HostFunctions hostFunctions, const Keys& keys, QString settin
 	hide();
 }
 
+void CFindBar::setSearchInterface(std::unique_ptr<SearchInterface> searchInterface)
+{
+	clearStatus();
+	_searchInterface = std::move(searchInterface);
+}
+
 QList<QAction*> CFindBar::findActions() const
 {
 	return { _findAction, _findNextAction, _findPreviousAction };
@@ -152,8 +151,8 @@ void CFindBar::clearStatus()
 	clearMatchCount();
 	_statusLabel->clear();
 	setPatternErrorTint(false);
-	if (_hostFunctions.clearHighlights)
-		_hostFunctions.clearHighlights();
+	if (_searchInterface)
+		_searchInterface->clearHighlights();
 }
 
 bool CFindBar::eventFilter(QObject* watched, QEvent* event)
@@ -228,7 +227,9 @@ void CFindBar::findMatch(bool backward)
 
 	QTextDocument::FindFlags flags = optionFlags();
 	flags.setFlag(QTextDocument::FindBackward, backward);
-	const FindResult result = isRegex ? _hostFunctions.findRegex(regex, flags) : _hostFunctions.findText(pattern, flags);
+	FindResult result = FindResult::NotFound;
+	if (_searchInterface)
+		result = isRegex ? _searchInterface->find(regex, flags) : _searchInterface->find(pattern, flags);
 	setPatternErrorTint(result == FindResult::NotFound);
 
 	switch (result)
@@ -282,11 +283,11 @@ static constexpr int64_t matchExcerptContextLength = 60;
 void CFindBar::openMatchList()
 {
 	const bool isRegex = _regexBox->isChecked();
-	assert_and_return_r(parentWidget() && (isRegex ? bool{ _hostFunctions.listRegex } : bool{ _hostFunctions.listText }), );
+	assert_and_return_r(parentWidget() && _searchInterface, );
 
 	const QString pattern = _patternBox->currentText();
 	const QDeadlineTimer deadline{ matchCountingBudget };
-	MatchList list = isRegex ? _hostFunctions.listRegex(QRegularExpression{ pattern }, optionFlags(), deadline) : _hostFunctions.listText(pattern, optionFlags(), deadline);
+	MatchList list = isRegex ? _searchInterface->listMatches(QRegularExpression{ pattern }, optionFlags(), deadline) : _searchInterface->listMatches(pattern, optionFlags(), deadline);
 	if (list.matches.empty())
 		return;
 
@@ -310,9 +311,9 @@ void CFindBar::openMatchList()
 	_matchesPopup = new CFindMatchesPopup{
 		std::move(list.matches),
 		_matchCount.number - 1,
-		[this](MatchRange match) { return _hostFunctions.describeMatch(match, matchExcerptContextLength); },
+		[this](MatchRange match) { return _searchInterface->describeMatch(match, matchExcerptContextLength); },
 		[this](int64_t index, MatchRange match) {
-			_hostFunctions.selectMatch(match);
+			_searchInterface->selectMatch(match);
 			_matchCount.number = index + 1;
 			showMatchCount(_matchCount);
 		},
@@ -325,8 +326,7 @@ void CFindBar::clearMatchCount()
 {
 	_matchCount = {};
 	_countLabel->clear();
-	if (_listMatchesButton)
-		_listMatchesButton->setEnabled(false);
+	_listMatchesButton->setEnabled(false);
 }
 
 void CFindBar::showMatchCount(const MatchCount& count)
@@ -334,25 +334,19 @@ void CFindBar::showMatchCount(const MatchCount& count)
 	_matchCount = count;
 	const QString number = count.number > 0 ? QString::number(count.number) : QStringLiteral("?");
 	_countLabel->setText(QStringLiteral("%1/%2%3").arg(number, QString::number(count.total), count.complete ? QString{} : QStringLiteral("+")));
-	if (_listMatchesButton)
-		_listMatchesButton->setEnabled(count.total > 0 && (_regexBox->isChecked() ? bool{ _hostFunctions.listRegex } : bool{ _hostFunctions.listText }));
+	_listMatchesButton->setEnabled(count.total > 0);
 }
 
 void CFindBar::updateMatchCount()
 {
+	assert_and_return_r(_searchInterface, );
+
 	const QString pattern = _patternBox->currentText();
 	const QDeadlineTimer deadline{ matchCountingBudget };
 	const bool highlight = _highlightAllBox->isChecked();
 
-	MatchCount count;
-	if (_regexBox->isChecked() && _hostFunctions.countRegex)
-		count = _hostFunctions.countRegex(QRegularExpression{ pattern }, optionFlags(), deadline, highlight);
-	else if (!_regexBox->isChecked() && _hostFunctions.countText)
-		count = _hostFunctions.countText(pattern, optionFlags(), deadline, highlight);
-	else
-		return;
-
-	showMatchCount(count);
+	const QTextDocument::FindFlags flags = optionFlags();
+	showMatchCount(_regexBox->isChecked() ? _searchInterface->countMatches(QRegularExpression{ pattern }, flags, deadline, highlight) : _searchInterface->countMatches(pattern, flags, deadline, highlight));
 }
 
 void CFindBar::setPatternErrorTint(bool on)

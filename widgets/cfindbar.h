@@ -13,7 +13,8 @@ DISABLE_COMPILER_WARNINGS
 #include <QTextDocument>
 RESTORE_COMPILER_WARNINGS
 
-#include <functional>
+#include <cstdint>
+#include <memory>
 
 class CFadingNotice;
 class CFindMatchesPopup;
@@ -26,10 +27,10 @@ class QShowEvent;
 class QToolButton;
 
 // Find bar: a pattern field with history, previous and next, case, whole-word, regex and highlight-all toggles, a status label, a close button.
-//   Searches through the host's find functions, which must wrap around at either end.
+//   Searches through the SearchInterface set with setSearchInterface(); searchinterfaces.h implements it for QTextEdit, QPlainTextEdit and CLightningFastViewerWidget.
 //   A wrap-around shows a fading notice over the larger part of the parent above or below the bar, where a top or bottom bar's content is.
-//   After a successful search, the host's count functions number the match, with a second to count per search.
-//   With a count, the list button opens the matches the host's list functions find, numbered as the count numbers them; see CFindMatchesPopup.
+//   After a successful search, countMatches() numbers the match, with a second to count per search.
+//   With a count, the list button opens the matches listMatches() finds, numbered as the count numbers them; see CFindMatchesPopup.
 //   The host must add findActions() to a visible widget of its window, e.g. a menu: shortcuts on the hidden bar never fire.
 //   Hidden until any of its actions; only Find moves the focus into it. Enter searches forward, Shift+Enter backward.
 //   While visible, the bar takes Esc from its window's shortcuts and hides on it; a widget that handles Esc itself still gets it first.
@@ -38,31 +39,26 @@ class QToolButton;
 class CFindBar final : public QFrame
 {
 public:
-	using FindText = std::function<FindResult (const QString& pattern, QTextDocument::FindFlags flags)>;
-	using FindRegex = std::function<FindResult (const QRegularExpression& pattern, QTextDocument::FindFlags flags)>;
-	// highlight: also highlight the counted matches, until the next count or clearHighlights
-	using CountText = std::function<MatchCount (const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight)>;
-	using CountRegex = std::function<MatchCount (const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight)>;
-	using ListText = std::function<MatchList (const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline)>;
-	using ListRegex = std::function<MatchList (const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline)>;
-	// contextLength: the most characters of the match's line to include on either side of the match
-	using DescribeMatch = std::function<MatchDescription (MatchRange match, int64_t contextLength)>;
-	// Makes the match the current one, as a search stopping at it does
-	using SelectMatch = std::function<void (MatchRange match)>;
-
-	struct HostFunctions
+	// The content the bar searches
+	class SearchInterface
 	{
-		FindText findText;
-		FindRegex findRegex;
-		// Optional: without one, searches of that kind show no match count
-		CountText countText;
-		CountRegex countRegex;
-		std::function<void ()> clearHighlights; // Optional
-		// Optional: without one, searches of that kind offer no match list. Either one requires describeMatch and selectMatch.
-		ListText listText;
-		ListRegex listRegex;
-		DescribeMatch describeMatch;
-		SelectMatch selectMatch;
+	public:
+		virtual ~SearchInterface() = default;
+
+		// Both wrap around at either end
+		virtual FindResult find(const QString& pattern, QTextDocument::FindFlags flags) = 0;
+		virtual FindResult find(const QRegularExpression& pattern, QTextDocument::FindFlags flags) = 0;
+		// Both count the matches a forward find steps through, until the deadline; highlight: also highlight them, until the next count or clearHighlights()
+		virtual MatchCount countMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) = 0;
+		virtual MatchCount countMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) = 0;
+		virtual void clearHighlights() = 0;
+		// Both list the matches a forward find steps through, until the deadline
+		virtual MatchList listMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline) = 0;
+		virtual MatchList listMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline) = 0;
+		// contextLength: the most characters of the match's line to include on either side of the match
+		virtual MatchDescription describeMatch(MatchRange match, int64_t contextLength) = 0;
+		// Makes the match the current one, as a search stopping at it does
+		virtual void selectMatch(MatchRange match) = 0;
 	};
 
 	struct Keys
@@ -73,7 +69,10 @@ public:
 	};
 
 	// settingsRootKey: the QSettings group for the pattern history and the toggles; empty for no persistence
-	CFindBar(HostFunctions hostFunctions, const Keys& keys, QString settingsRootKey, QWidget* parent = nullptr);
+	CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent = nullptr);
+
+	// Clears the status against the previous interface, then destroys it: call while the content behind it still exists. nullptr: nothing to search.
+	void setSearchInterface(std::unique_ptr<SearchInterface> searchInterface);
 
 	// Find, Find next and Find previous
 	[[nodiscard]] QList<QAction*> findActions() const;
@@ -108,7 +107,7 @@ private:
 	void openMatchList();
 
 private:
-	const HostFunctions _hostFunctions;
+	std::unique_ptr<SearchInterface> _searchInterface;
 	const QString _settingsRootKey;
 	QPointer<QWidget> _focusBeforeActivation;
 
@@ -122,7 +121,7 @@ private:
 	QCheckBox* _regexBox = nullptr;
 	QCheckBox* _highlightAllBox = nullptr;
 	QLabel* _countLabel = nullptr;
-	QToolButton* _listMatchesButton = nullptr; // Null without host list functions
+	QToolButton* _listMatchesButton = nullptr;
 	QLabel* _statusLabel = nullptr;
 	CFadingNotice* _wrapAroundNotice = nullptr; // A child of the parent, created on the first wrap-around
 	QPointer<CFindMatchesPopup> _matchesPopup;
