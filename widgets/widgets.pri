@@ -12,7 +12,6 @@ HEADERS += \
     $$PWD/searchinterfaces.h \
     $$PWD/cclickablelabel.h \
     $$PWD/cplaintexteditwithlinenumbers.h \
-    $$PWD/ctexteditwithlinenumbers.h \
     $$PWD/layouts/cflowlayout.h \
     $$PWD/widgetutils.h \
     $$PWD/chistorycombobox.h \
