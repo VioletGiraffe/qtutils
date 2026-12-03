@@ -42,6 +42,9 @@ struct CBasePalette
 // so resolving an already-resolved palette is harmless.
 [[nodiscard]] CBasePalette resolvedPalette(CBasePalette authored);
 
+// The errorText resolvedPalette() derives for this surface and text
+[[nodiscard]] QColor defaultErrorText(const QColor& surface, const QColor& text);
+
 // Maps the palette onto QPalette roles so stock controls and native fallbacks follow the theme.
 // The palette must be resolved.
 [[nodiscard]] QPalette qtPaletteFor(const CBasePalette& palette);

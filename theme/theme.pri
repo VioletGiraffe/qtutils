@@ -9,6 +9,7 @@ HEADERS += \
     $$PWD/colorutils.h \
     $$PWD/cstylefixups.h \
     $$PWD/cstylesheettokens.h \
+    $$PWD/csyntaxpalette.h \
     $$PWD/cthemecontroller.h \
     $$PWD/cthemeiconhandler.h \
     $$PWD/ctintedsvgiconengine.h \
@@ -18,6 +19,7 @@ SOURCES += \
     $$PWD/cbasepalette.cpp \
     $$PWD/cstylefixups.cpp \
     $$PWD/cstylesheettokens.cpp \
+    $$PWD/csyntaxpalette.cpp \
     $$PWD/cthemecontroller.cpp \
     $$PWD/cthemeiconhandler.cpp \
     $$PWD/ctintedsvgiconengine.cpp \

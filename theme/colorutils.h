@@ -11,6 +11,7 @@ RESTORE_COMPILER_WARNINGS
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 #include <span>
 
 namespace ColorUtils
@@ -20,6 +21,12 @@ namespace ColorUtils
 		{
 			const double value = static_cast<double>(channel);
 			return value <= 0.03928 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+		}
+
+		// The inverse of linearized()
+		inline double delinearized(double value)
+		{
+			return value <= 0.03928 / 12.92 ? value * 12.92 : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
 		}
 	}
 
@@ -113,6 +120,86 @@ namespace ColorUtils
 		}
 
 		return color;
+	}
+
+	// OKLCH, the polar form of OKLab: lightness 0..1, chroma from 0 (grey) to about 0.37, hue in degrees.
+	// Perceptually uniform: equal steps look alike across hues, unlike HSL.
+	struct Oklch
+	{
+		double lightness = 0.0;
+		double chroma = 0.0;
+		double hue = 0.0;
+	};
+
+	[[nodiscard]] inline Oklch toOklch(const QColor& color)
+	{
+		const double r = detail::linearized(color.redF()), g = detail::linearized(color.greenF()), b = detail::linearized(color.blueF());
+		const double l = std::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+		const double m = std::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+		const double s = std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+
+		const double labA = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+		const double labB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+		const double hue = std::atan2(labB, labA) * 180.0 / std::numbers::pi;
+		return { 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, std::hypot(labA, labB), hue < 0.0 ? hue + 360.0 : hue };
+	}
+
+	// A chroma beyond the sRGB gamut is reduced, keeping the lightness and hue
+	[[nodiscard]] inline QColor fromOklch(const Oklch& color)
+	{
+		const auto linearRgb = [&color](double chroma) {
+			const double hueRadians = color.hue * std::numbers::pi / 180.0;
+			const double labA = chroma * std::cos(hueRadians), labB = chroma * std::sin(hueRadians);
+			const double l = std::pow(color.lightness + 0.3963377774 * labA + 0.2158037573 * labB, 3);
+			const double m = std::pow(color.lightness - 0.1055613458 * labA - 0.0638541728 * labB, 3);
+			const double s = std::pow(color.lightness - 0.0894841775 * labA - 1.2914855480 * labB, 3);
+			return std::array{
+				4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+				-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+				-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+			};
+		};
+		const auto inGamut = [](const std::array<double, 3>& rgb) {
+			return std::ranges::all_of(rgb, [](double channel) { return channel >= -1e-6 && channel <= 1.0 + 1e-6; });
+		};
+
+		std::array<double, 3> rgb = linearRgb(color.chroma);
+		if (!inGamut(rgb))
+		{
+			double fitting = 0.0, exceeding = color.chroma;
+			for (int i = 0; i < 30; ++i)
+			{
+				const double chroma = (fitting + exceeding) / 2.0;
+				if (inGamut(linearRgb(chroma)))
+					fitting = chroma;
+				else
+					exceeding = chroma;
+			}
+			rgb = linearRgb(fitting);
+		}
+
+		const auto channel = [](double linear) { return static_cast<float>(detail::delinearized(std::clamp(linear, 0.0, 1.0))); };
+		return QColor::fromRgbF(channel(rgb[0]), channel(rgb[1]), channel(rgb[2]));
+	}
+
+	// 'chroma' and 'hue' at the lightness on the far side of 'background' that just reaches 'targetContrast' against it.
+	// Ends at black or white when the contrast is out of reach.
+	[[nodiscard]] inline QColor oklchColorWithContrast(double chroma, double hue, const QColor& background, double targetContrast)
+	{
+		const bool lighterThanBackground = contrastRatio(background, Qt::white) > contrastRatio(background, Qt::black);
+
+		// The contrast grows with the distance from the background's lightness
+		double tooClose = toOklch(background).lightness, farEnough = lighterThanBackground ? 1.0 : 0.0;
+		for (int i = 0; i < 40; ++i)
+		{
+			const double lightness = (tooClose + farEnough) / 2.0;
+			if (contrastRatio(fromOklch({ lightness, chroma, hue }), background) >= targetContrast)
+				farEnough = lightness;
+			else
+				tooClose = lightness;
+		}
+
+		return fromOklch({ farEnough, chroma, hue });
 	}
 
 	enum class SearchMatch { Current, Other };

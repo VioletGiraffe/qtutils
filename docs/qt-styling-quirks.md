@@ -162,6 +162,9 @@ A cursor in a colour of its own is the widget's to paint. `CTextCursorHidingStyl
 - Set `selection-background-color` and `selection-color` together. Once QSS owns selection painting, omitting the
   foreground does not reliably fall back to `QPalette::HighlightedText`; it may retain the normal text color and
   become unreadable.
+- Under an application stylesheet, a new application palette reaches a widget only through the stylesheet repolish:
+  palette propagation skips widgets with `WA_StyleSheet` unless `AA_UseStyleSheetPropagationInWidgetStyles` is set.
+  The widget still receives `QEvent::PaletteChange`, from the repolish.
 
 ## Conventions
 
