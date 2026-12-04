@@ -9,9 +9,11 @@ DISABLE_COMPILER_WARNINGS
 #include <QLayout>
 #include <QMainWindow>
 #include <QScreen>
+#include <QStyle>
 #include <QSurfaceFormat>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -193,5 +195,40 @@ void WidgetUtils::placeCenteredOn(QWidget *widget, const QWidget *window)
 {
 	centerWidgetInRect(widget, window->geometry()); // a top-level window's geometry is already global
 	keepWidgetWithinScreen(widget);
+}
+
+void WidgetUtils::placeCascaded(QWidget* window, const std::vector<const QWidget*>& others)
+{
+	assert_and_return_r(window->isWindow(), );
+	if (!window->testAttribute(Qt::WA_Moved))
+		return;
+
+	// screen() of a window not shown yet is the primary screen, not the one at its position
+	const QScreen* screen = QApplication::screenAt(window->geometry().center());
+	const QRect available = screen ? screen->availableGeometry() : currentScreenGeometryForWidget(window);
+	const int step = window->style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, window);
+
+	// Before the first show, pos() is the frame's position after move(), but the client area's after setGeometry() and
+	// restoreGeometry(): the frame size is not known yet. A shown window is compared by both.
+	const auto covers = [&](const QPoint position) {
+		return std::ranges::any_of(others, [&](const QWidget* other) {
+			return other != window && other->isVisible()
+				&& std::min((other->pos() - position).manhattanLength(), (other->geometry().topLeft() - position).manhattanLength()) < step;
+		});
+	};
+
+	const QPoint initialPosition = window->pos();
+	QPoint position = initialPosition;
+	// Bounded: where the area is too small for the cascade, positions repeat
+	for (size_t attempt = 0; attempt <= others.size() && covers(position); ++attempt)
+	{
+		position += QPoint{ step, step };
+		if (position.x() + window->width() > available.right() + 1 || position.y() + window->height() > available.bottom() + 1)
+			position = available.topLeft();
+	}
+
+	// Only when it changed: move() places the frame, so it would shift a window whose client position was restored
+	if (position != initialPosition)
+		window->move(position);
 }
 
