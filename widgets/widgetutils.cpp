@@ -200,7 +200,8 @@ void WidgetUtils::placeCenteredOn(QWidget *widget, const QWidget *window)
 void WidgetUtils::placeCascaded(QWidget* window, const std::vector<const QWidget*>& others)
 {
 	assert_and_return_r(window->isWindow(), );
-	if (!window->testAttribute(Qt::WA_Moved))
+	// Only a normal window has a position to cascade; on Windows, a geometry set on a maximized one leaves it half-maximized (QTBUG-4397)
+	if (!window->testAttribute(Qt::WA_Moved) || (window->windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen)))
 		return;
 
 	// screen() of a window not shown yet is the primary screen, not the one at its position

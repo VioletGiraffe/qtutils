@@ -1,4 +1,5 @@
 #include "cpersistenceenabler.h"
+#include "widgetutils.h"
 
 #include "assert/advanced_assert.h"
 
@@ -17,6 +18,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <vector>
 
 #define GEOMETRY_KEY (_settingsPath + "_geometry")
 #define STATE_KEY (_settingsPath + "_state")
@@ -75,13 +77,15 @@ QString headerKey(const QString& settingsPath, const QWidget* root, const QHeade
 
 } // namespace
 
-CPersistenceEnabler::CPersistenceEnabler(QString widgetSettingsPath, QWidget* widget, Delayed delayed, SetDefaultSize setDefaultSize, PersistViewHeaders persistViewHeaders) :
+CPersistenceEnabler::CPersistenceEnabler(QString widgetSettingsPath, QWidget* widget, Delayed delayed, SetDefaultSize setDefaultSize, PersistViewHeaders persistViewHeaders,
+	Cascade cascade) :
 	QObject(widget),
 	_settingsPath{std::move(widgetSettingsPath)},
 	_widget{ widget },
 	_delayed{ delayed },
 	_setDefaultSize{ setDefaultSize },
-	_persistViewHeaders{ persistViewHeaders }
+	_persistViewHeaders{ persistViewHeaders },
+	_cascade{ cascade }
 {
 	assert_and_return_r(_widget, );
 	_widget->installEventFilter(this);
@@ -156,6 +160,21 @@ void CPersistenceEnabler::restoreState()
 		_widget->resize(size);
 		// move() positions the frame, so the title bar stays on the area, as does the top left corner of a widget larger than it
 		_widget->move(std::max(centred.x(), available.x()), std::max(centred.y(), available.y()));
+	}
+
+	if (_cascade)
+	{
+		std::vector<const QWidget*> sharingSettings;
+		for (const QWidget* topLevel : QApplication::topLevelWidgets())
+		{
+			const bool shares = std::ranges::any_of(topLevel->children(), [this](const QObject* child) {
+				const auto* enabler = dynamic_cast<const CPersistenceEnabler*>(child);
+				return enabler && enabler->_settingsPath == _settingsPath;
+			});
+			if (shares)
+				sharingSettings.push_back(topLevel);
+		}
+		WidgetUtils::placeCascaded(_widget, sharingSettings);
 	}
 
 	if (window)

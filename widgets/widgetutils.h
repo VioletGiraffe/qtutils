@@ -91,9 +91,10 @@ namespace WidgetUtils
 	// In the middle of `window`, for a widget whose trigger sits in a corner too far from where the eye is
 	void placeCenteredOn(QWidget* widget, const QWidget* window);
 
-	// For a window not shown yet: moves it down and right, a title bar's height at a time, while it would cover a visible window of
-	// `others`, and back to the top left of the work area where it would leave the area.
+	// For a window not yet on screen, up to and including its first Show event: moves it down and right, a title bar's height at a time,
+	// while it would cover a visible window of `others`, and back to the top left of the work area where it would leave the area.
 	// Only a window given a position, by move() or restoreGeometry(): an unpositioned one is left to the system's placement.
+	// A maximized or full-screen window is left as it is.
 	void placeCascaded(QWidget* window, const std::vector<const QWidget*>& others);
 	// Cascades over the other top-level windows of type T
 	template <typename T>
