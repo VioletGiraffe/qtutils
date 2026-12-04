@@ -7,6 +7,7 @@ class QPlainTextEdit;
 class QTextEdit;
 
 // CFindBar::SearchInterface over a QTextEdit or a QPlainTextEdit
+// Highlights matches as extra selections, replacing only its own: the widget may hold others, such as a current line highlight
 template <class TextEdit>
 class CTextEditSearchInterface final : public CFindBar::SearchInterface
 {

@@ -60,6 +60,18 @@ static bool forEachMatch(TextEdit& view, const Expression& expression, QTextDocu
 	}
 }
 
+// Marks the highlights of countMatchesIn(): any user property, since it is compared only among one view's extra selections
+static constexpr int searchHighlightProperty = QTextFormat::UserProperty + 1;
+
+// The view's extra selections other than the search highlights, such as a current line highlight
+template <class TextEdit>
+static QList<QTextEdit::ExtraSelection> selectionsOtherThanHighlights(const TextEdit& view)
+{
+	QList<QTextEdit::ExtraSelection> selections = view.extraSelections();
+	selections.removeIf([](const QTextEdit::ExtraSelection& selection) { return selection.format.hasProperty(searchHighlightProperty); });
+	return selections;
+}
+
 template <class TextEdit, class Expression>
 static MatchCount countMatchesIn(TextEdit& view, const Expression& expression, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight)
 {
@@ -73,6 +85,7 @@ static MatchCount countMatchesIn(TextEdit& view, const Expression& expression, Q
 	highlightFormat.setBackground(highlightFill);
 	if (const QColor text = ColorUtils::readableTextOn(highlightFill, paletteText); text != paletteText)
 		highlightFormat.setForeground(text); // Otherwise the syntax colours stay
+	highlightFormat.setProperty(searchHighlightProperty, true);
 	QList<QTextEdit::ExtraSelection> highlights;
 
 	MatchCount count;
@@ -84,7 +97,7 @@ static MatchCount countMatchesIn(TextEdit& view, const Expression& expression, Q
 			highlights.push_back({ match, highlightFormat });
 	});
 
-	view.setExtraSelections(highlights);
+	view.setExtraSelections(selectionsOtherThanHighlights(view) + highlights);
 	return count;
 }
 
@@ -125,7 +138,7 @@ MatchCount CTextEditSearchInterface<TextEdit>::countMatches(const QRegularExpres
 template <class TextEdit>
 void CTextEditSearchInterface<TextEdit>::clearHighlights()
 {
-	_textEdit.setExtraSelections({});
+	_textEdit.setExtraSelections(selectionsOtherThanHighlights(_textEdit));
 }
 
 template <class TextEdit>
