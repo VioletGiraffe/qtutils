@@ -124,9 +124,25 @@ static bool isSubstituted(QChar ch)
 	return category == QChar::Other_Format || category == QChar::Separator_Line || category == QChar::Separator_Paragraph;
 }
 
-QFont CLightningFastViewerWidget::preferredFixedFont()
+static QFont scaledToCapitalHeight(QFont font, const QFont& reference)
 {
-	// The system fixed font is a poor default for a data view - Courier New on Windows, covering neither the stand-in glyphs nor much else. Only the family is chosen here; the size resolves from the parent as usual.
+	const int referenceHeight = QFontMetrics{ reference }.boundingRect(QChar{ 'M' }).height();
+	const int fontHeight = QFontMetrics{ font }.boundingRect(QChar{ 'M' }).height();
+	if (fontHeight <= 0)
+		return font;
+
+	const qreal ratio = qreal(referenceHeight) / qreal(fontHeight);
+	// A font sized in pixels reports no point size
+	if (font.pointSizeF() > 0)
+		font.setPointSizeF(font.pointSizeF() * ratio);
+	else
+		font.setPixelSize(qRound(font.pixelSize() * ratio));
+	return font;
+}
+
+QFont CLightningFastViewerWidget::preferredFixedFont(const QFont& reference)
+{
+	// The system fixed font is a poor default for a data view - Courier New on Windows, covering neither the stand-in glyphs nor much else.
 #if defined _WIN32
 	static const char* const preferredFamilies[] = { "Cascadia Mono", "Consolas" };
 #elif defined __APPLE__
@@ -143,16 +159,16 @@ QFont CLightningFastViewerWidget::preferredFixedFont()
 
 		// QFont substitutes silently for a family that is not installed, and QFontInfo reports what was actually resolved
 		if (info.family().compare(familyName, Qt::CaseInsensitive) == 0 && info.fixedPitch())
-			return candidate;
+			return scaledToCapitalHeight(candidate.resolve(reference), reference);
 	}
 
-	return QFontDatabase::systemFont(QFontDatabase::FixedFont);
+	return scaledToCapitalHeight(QFontDatabase::systemFont(QFontDatabase::FixedFont), reference);
 }
 
 CLightningFastViewerWidget::CLightningFastViewerWidget(QWidget* parent)
 	: QAbstractScrollArea(parent), _fontMetrics(font())
 {
-	setFont(preferredFixedFont());
+	setFont(preferredFixedFont(font()));
 	updateFontMetrics(); // Not redundant with the FontChange handler: setFont skips the event when the font already equals the new one
 
 	setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);

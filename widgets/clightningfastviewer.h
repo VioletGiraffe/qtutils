@@ -31,8 +31,9 @@ class CLightningFastViewerWidget final : public QAbstractScrollArea
 public:
 	explicit CLightningFastViewerWidget(QWidget* parent = nullptr);
 
-	// The family this widget sets on itself, exposed so sibling views can match it. A font set by the caller afterwards still wins.
-	[[nodiscard]] static QFont preferredFixedFont();
+	// The font this widget sets on itself from its parent's font, exposed so sibling views can match it. A font set by the caller afterwards still wins.
+	// Sized so that its 'M' is as tall as the reference's; attributes the chosen family leaves unset come from 'reference'.
+	[[nodiscard]] static QFont preferredFixedFont(const QFont& reference);
 
 	void setData(const QByteArray& bytes);
 	void setText(const QString& text);
