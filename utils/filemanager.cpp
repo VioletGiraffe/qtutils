@@ -19,6 +19,8 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #ifdef Q_OS_WIN
+#include "system/shellidlist.hpp" // cpputils
+
 #include <Windows.h>
 #include <ShlObj.h>
 
@@ -49,8 +51,12 @@ bool revealInFileManager(const QString& path, const LinkHandling links)
 #if defined Q_OS_WIN
 	// Not explorer.exe /select: its command line splits a path at a comma unless quoted, and QProcess quotes only for spaces
 	const QString nativePath = QDir::toNativeSeparators(revealedPath);
+	const auto* nativePathW = reinterpret_cast<const wchar_t*>(nativePath.utf16());
 	HRESULT shown = E_FAIL;
-	if (PIDLIST_ABSOLUTE item = ILCreateFromPathW(reinterpret_cast<const wchar_t*>(nativePath.utf16())))
+	PIDLIST_ABSOLUTE item = ILCreateFromPathW(nativePathW);
+	if (!item)
+		item = simpleParsedIdList(nativePathW);
+	if (item)
 	{
 		// SHOpenFolderAndSelectItems requires COM; each successful init, S_FALSE included, needs an uninit
 		const HRESULT comInitialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
