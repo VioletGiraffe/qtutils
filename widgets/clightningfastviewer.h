@@ -18,6 +18,7 @@ RESTORE_COMPILER_WARNINGS
 #include <variant>
 #include <vector>
 
+class QMenu;
 class QPalette;
 
 // Read-only text and hex viewer for content too large to lay out as a document: it indexes visual lines
@@ -59,6 +60,9 @@ public:
 	void setCountedMatchesHighlighted(bool highlighted);
 	void moveToStart();
 	void moveToEnd();
+
+	// The menu a right-click shows: copying the selection, selecting all. The caller owns it.
+	[[nodiscard]] QMenu* createStandardContextMenu();
 
 protected:
 	void paintEvent(QPaintEvent*) override;

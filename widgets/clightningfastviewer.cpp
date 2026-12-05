@@ -23,6 +23,7 @@ RESTORE_COMPILER_WARNINGS
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 
@@ -378,10 +379,16 @@ void CLightningFastViewerWidget::mouseReleaseEvent(QMouseEvent* event)
 
 void CLightningFastViewerWidget::contextMenuEvent(QContextMenuEvent* event)
 {
-	QMenu menu(this);
+	const std::unique_ptr<QMenu> menu{ createStandardContextMenu() };
+	menu->exec(event->globalPos());
+}
+
+QMenu* CLightningFastViewerWidget::createStandardContextMenu()
+{
+	auto* menu = new QMenu(this);
 
 	const auto addCopyAction = [&](const QString& text, Region format) {
-		menu.addAction(text, this, [this, format] { copySelection(format); })->setEnabled(_selection.hasSelection());
+		menu->addAction(text, this, [this, format] { copySelection(format); })->setEnabled(_selection.hasSelection());
 	};
 
 	// Both columns show the same bytes, so either rendering is worth offering whichever one the selection was made in
@@ -393,10 +400,9 @@ void CLightningFastViewerWidget::contextMenuEvent(QContextMenuEvent* event)
 	else
 		addCopyAction(tr("Copy"), Region::Ascii);
 
-	menu.addSeparator();
-	menu.addAction(tr("Select all"), this, [this] { selectAll(); });
-
-	menu.exec(event->globalPos());
+	menu->addSeparator();
+	menu->addAction(tr("Select all"), this, [this] { selectAll(); });
+	return menu;
 }
 
 void CLightningFastViewerWidget::timerEvent(QTimerEvent* event)
