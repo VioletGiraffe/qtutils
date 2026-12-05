@@ -7,9 +7,11 @@
 DISABLE_COMPILER_WARNINGS
 #include <QAbstractScrollArea>
 #include <QDialogButtonBox>
+#include <QKeySequence>
 #include <QList>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSettings>
 #include <QShortcut>
 #include <QSplitter>
@@ -67,6 +69,12 @@ CSettingsDialog::CSettingsDialog(QWidget *parent) noexcept :
 
 	_buttonBox = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
 
+	const QKeySequence wipeShortcut{ "Ctrl+Shift+W" };
+	new QShortcut(wipeShortcut, this, this, &CSettingsDialog::wipeSettings);
+	QPushButton* wipeButton = _buttonBox->addButton(tr("Reset all program settings..."), QDialogButtonBox::ResetRole);
+	wipeButton->setToolTip(tr("Resets every setting, not only this page's, and closes the program (%1)").arg(wipeShortcut.toString(QKeySequence::NativeText)));
+	connect(wipeButton, &QPushButton::clicked, this, &CSettingsDialog::wipeSettings);
+
 	QVBoxLayout* layout = new QVBoxLayout(this);
 	layout->addWidget(splitter);
 	layout->addWidget(_buttonBox);
@@ -74,8 +82,6 @@ CSettingsDialog::CSettingsDialog(QWidget *parent) noexcept :
 	connect(_pageList, &QListWidget::currentItemChanged, this, &CSettingsDialog::pageChanged);
 	connect(_buttonBox, &QDialogButtonBox::accepted, this, &CSettingsDialog::accept);
 	connect(_buttonBox, &QDialogButtonBox::rejected, this, &CSettingsDialog::reject);
-
-	new QShortcut(QKeySequence("Ctrl+Shift+W"), this, this, &CSettingsDialog::wipeSettings);
 }
 
 CSettingsDialog& CSettingsDialog::addSettingsPage(CSettingsPage* page, const QString &pageName)
@@ -117,7 +123,9 @@ void CSettingsDialog::pageChanged(QListWidgetItem * item)
 
 void CSettingsDialog::wipeSettings()
 {
-	if (QMessageBox::question(this, tr("Wipe settings"), tr("Wipe all settings?")) == QMessageBox::Yes)
+	const QString title = tr("Reset all program settings");
+	const QString text = tr("Reset all program settings to their defaults?\nThe program will close.");
+	if (QMessageBox::question(this, title, text, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
 	{
 		QSettings{}.clear();
 		// Skips the normal exit: it would save the current state back into the wiped settings
