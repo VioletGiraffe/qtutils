@@ -90,7 +90,11 @@ public:
 	// Supersedes the current pending image. The displayed image stays until the new one shows something.
 	// An empty view reads "Loading..." until the image shows or fails.
 	// An animation ends on the frame shown and its file is closed, as closeFile() does.
-	[[nodiscard]] PendingImage expectImage();
+	// resetViewParameters: as in displayImage(), for an image not preceded by a preview of matching aspect ratio.
+	[[nodiscard]] PendingImage expectImage(bool resetViewParameters = true);
+	// Replaces the displayed image with the same picture at another resolution: every point of the picture keeps its screen position.
+	// False, nothing changed, when no final image is displayed, an animation plays, or the aspect ratio differs by more than a preview's may.
+	bool replaceImageResolution(const QImage& image);
 	// Empty while only a preview is shown.
 	[[nodiscard]] const QImage& sourceImage() const noexcept;
 	// The color profile of sourceImage(), as setDisplayColorConverter() describes; empty when unknown
@@ -153,7 +157,7 @@ private:
 	bool setSourceImage(const QImage& image, QSize imageSize, ViewUpdate viewUpdate, Presentation presentation = Presentation::Deferred);
 	// Replaces the displayed image and its file metadata; the animation is left untouched.
 	void setDecodedFile(DecodedFile file, QSize imageSize, ViewUpdate viewUpdate, bool isPreview);
-	// For the pending image's next rendition: KeepLayout after a preview of matching aspect ratio, Reset otherwise
+	// For the pending image's next rendition: KeepLayout after a preview of matching aspect ratio, otherwise Reset or KeepZoom as expectImage() was asked
 	[[nodiscard]] ViewUpdate viewUpdateForPendingRendition(QSize imageSize) const noexcept;
 	// The current PendingImage is ignored from now on; its progress bar and the last failure notice are removed
 	void endPendingImage();
@@ -246,6 +250,7 @@ private:
 	uint64_t _pendingGeneration = 0;
 	// The current PendingImage's state; endPendingImage() resets it
 	bool _awaitingImage = false;
+	bool _pendingResetsView = true;
 	bool _pendingPreviewShown = false;
 	bool _pendingProgressShown = false;
 	QVariantAnimation _pendingProgressAnimation; // slides the drawn fraction, its current value, to the latest one reported

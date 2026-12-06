@@ -261,11 +261,12 @@ bool CImageViewerWidget::displayImage(const QString& imagePath, bool resetViewPa
 	return true;
 }
 
-CImageViewerWidget::PendingImage CImageViewerWidget::expectImage()
+CImageViewerWidget::PendingImage CImageViewerWidget::expectImage(bool resetViewParameters)
 {
 	closeFile();
 	endPendingImage();
 	_awaitingImage = true;
+	_pendingResetsView = resetViewParameters;
 	if (_sourceImage.isNull())
 		update(); // the empty view's text changes
 	return PendingImage{ this, _pendingGeneration };
@@ -279,13 +280,28 @@ const QImage& CImageViewerWidget::sourceImage() const noexcept
 
 CImageViewerWidget::ViewUpdate CImageViewerWidget::viewUpdateForPendingRendition(QSize imageSize) const noexcept
 {
-	return _pendingPreviewShown && aspectRatiosMatch(imageSize, _imageSize) ? ViewUpdate::KeepLayout : ViewUpdate::Reset;
+	if (_pendingPreviewShown && aspectRatiosMatch(imageSize, _imageSize))
+		return ViewUpdate::KeepLayout;
+
+	return _pendingResetsView ? ViewUpdate::Reset : ViewUpdate::KeepZoom;
+}
+
+bool CImageViewerWidget::replaceImageResolution(const QImage& image)
+{
+	if (_sourceImage.isNull() || _sourceIsPreview || _animation || image.isNull() || !aspectRatiosMatch(image.size(), _imageSize))
+		return false;
+
+	_sourcePixelFormat = image.pixelFormat();
+	QImage displayable = image;
+	convertToDisplayableFormat(displayable);
+	return setSourceImage(displayable, displayable.size(), ViewUpdate::KeepLayout);
 }
 
 void CImageViewerWidget::endPendingImage()
 {
 	++_pendingGeneration;
 	_awaitingImage = false;
+	_pendingResetsView = true;
 	_pendingPreviewShown = false;
 	_pendingProgressAnimation.stop();
 	if (std::exchange(_pendingProgressShown, false))
