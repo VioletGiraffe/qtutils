@@ -76,13 +76,11 @@ public:
 	explicit CImageViewerWidget(QWidget* parent = nullptr);
 
 public:
-	// Without one, every scale goes through scaleWithQt().
+	// Without one, every scale goes through QImage::scaled.
 	void setImageScaler(ImageScaleFunction scaler) noexcept;
 	// Without one, images are shown unconverted. sourceImage() keeps the original colors either way.
 	// The profile comes from a DecodedFile, or from the QImage's color space: for files the widget reads and for displayFrame().
 	void setDisplayColorConverter(DisplayColorConverter converter);
-	// QImage::scaled. Public so an injected scaler can delegate the formats it cannot handle.
-	static void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, Qt::TransformationMode mode);
 
 	// resetViewParameters: refits and recenters on the new image; false keeps the current zoom and pan, re-clamped to it.
 	bool displayFrame(const QImage& image, bool resetViewParameters = true);

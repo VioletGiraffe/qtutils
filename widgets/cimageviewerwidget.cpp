@@ -132,7 +132,7 @@ namespace
 		if (scaler)
 			scaler(dest, source, srcRect, mode);
 		else
-			CImageViewerWidget::scaleWithQt(dest, source, srcRect, mode);
+			dest = (srcRect.isEmpty() ? source : source.copy(srcRect)).scaled(targetPx, Qt::IgnoreAspectRatio, mode);
 
 		if (colorConverter && !iccProfile.isEmpty())
 			colorConverter(dest, iccProfile);
@@ -157,11 +157,6 @@ void CImageViewerWidget::setDisplayColorConverter(DisplayColorConverter converte
 	_displayColorConverter = std::move(converter);
 	_navigatorThumbnail = QImage{}; // paintNavigator only compares sizes
 	invalidateDisplayImageCache(Presentation::Deferred);
-}
-
-void CImageViewerWidget::scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, Qt::TransformationMode mode)
-{
-	dest = (srcRect.isEmpty() ? source : source.copy(srcRect)).scaled(dest.size(), Qt::IgnoreAspectRatio, mode);
 }
 
 CImageViewerWidget::Animation::Animation(QString imagePath) :
