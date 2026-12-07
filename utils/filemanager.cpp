@@ -1,8 +1,8 @@
 #include "filemanager.h"
+#include "desktopservices.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QCoreApplication>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QObject>
@@ -33,7 +33,7 @@ namespace
 
 void openContainingFolder(const QString& path)
 {
-	QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo{ path }.absolutePath()));
+	openUrl(QUrl::fromLocalFile(QFileInfo{ path }.absolutePath()));
 }
 
 } // namespace
@@ -105,6 +105,6 @@ bool openFolderInFileManager(const QString& folderPath)
 	if (!QFileInfo(folderPath).isDir())
 		return false;
 
-	QDesktopServices::openUrl(QUrl::fromLocalFile(folderPath));
+	openUrl(QUrl::fromLocalFile(folderPath));
 	return true;
 }
