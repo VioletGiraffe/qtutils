@@ -5,4 +5,5 @@ HEADERS += \
     $$PWD/qdebug_helpers.hpp \
     $$PWD/qstring_hash.hpp \
     $$PWD/qstring_helpers.hpp \
-    $$PWD/qt_helpers.hpp
+    $$PWD/qt_helpers.hpp \
+    $$PWD/xdgkeyfile.hpp

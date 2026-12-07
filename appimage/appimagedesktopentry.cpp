@@ -1,5 +1,6 @@
 #include "appimagedesktopentry.h"
 #include "assert/advanced_assert.h"
+#include "qtcore_helpers/xdgkeyfile.hpp"
 
 DISABLE_COMPILER_WARNINGS
 #include <QAction>
@@ -20,6 +21,8 @@ DISABLE_COMPILER_WARNINGS
 #include <QStandardPaths>
 #include <QStringList>
 RESTORE_COMPILER_WARNINGS
+
+#include <map>
 
 namespace {
 
@@ -52,30 +55,6 @@ QString escapedStringValue(QString value)
 	value.replace('\n', QStringLiteral("\\n"));
 	value.replace('\r', QStringLiteral("\\r"));
 	return value;
-}
-
-QString unescapedStringValue(QStringView value)
-{
-	QString result;
-	result.reserve(value.size());
-	for (qsizetype i = 0; i < value.size(); ++i)
-	{
-		if (value[i] != '\\' || i + 1 == value.size())
-		{
-			result += value[i];
-			continue;
-		}
-
-		switch (value[++i].unicode())
-		{
-		case 's': result += ' '; break;
-		case 'n': result += '\n'; break;
-		case 't': result += '\t'; break;
-		case 'r': result += '\r'; break;
-		default: result += value[i]; break;
-		}
-	}
-	return result;
 }
 
 // argument quoted as one Exec argument, then escaped as a string value
@@ -127,28 +106,18 @@ QString tryExecLine()
 	return QString::fromUtf8(file.readAll()).split('\n');
 }
 
-// Unescaped; empty when the [Desktop Entry] group has no such key
-QString mainGroupValue(const QStringList& lines, QLatin1StringView key)
+// Empty when the file cannot be read or its [Desktop Entry] group has no Icon key
+QString desktopEntryIcon(const QString& entryFilePath)
 {
-	bool inMainGroup = false;
-	for (const QString& line : lines)
-	{
-		if (line.startsWith('['))
-			inMainGroup = line == MainGroup;
-		else if (inMainGroup && line.startsWith(key) && QStringView{ line }.sliced(key.size()).startsWith('='))
-			return unescapedStringValue(QStringView{ line }.sliced(key.size() + 1));
-	}
-	return {};
+	const std::map<QString, XdgKeyFile::Group> groups = XdgKeyFile::read(entryFilePath);
+	const auto group = groups.find(QStringLiteral("Desktop Entry"));
+	return group != groups.end() ? XdgKeyFile::unescapedString(group->second.value(QStringLiteral("Icon"))) : QString{};
 }
 
 // The icon the installed entry shows, when this module installed it; empty otherwise
 QString installedEntryIconPath()
 {
-	const auto lines = readLines(entryPath());
-	if (!lines)
-		return {};
-
-	const QFileInfo icon{ mainGroupValue(*lines, QLatin1StringView{ "Icon" }) };
+	const QFileInfo icon{ desktopEntryIcon(entryPath()) };
 	const bool ownIcon = icon.isAbsolute() && icon.absoluteFilePath().startsWith(iconsFolder() + '/')
 		&& icon.completeBaseName() == QGuiApplication::desktopFileName();
 	return ownIcon ? icon.absoluteFilePath() : QString{};
@@ -259,11 +228,12 @@ std::expected<void, QString> AppImageDesktopEntry::install()
 	assert_r(runningFromAppImage());
 	assert_r(!QGuiApplication::desktopFileName().isEmpty());
 
-	const auto templateLines = readLines(appDirFilePath(QGuiApplication::desktopFileName() + ".desktop"));
+	const QString templatePath = appDirFilePath(QGuiApplication::desktopFileName() + ".desktop");
+	const auto templateLines = readLines(templatePath);
 	if (!templateLines)
 		return std::unexpected(templateLines.error());
 
-	const auto sourceIcon = appDirIconPath(mainGroupValue(*templateLines, QLatin1StringView{ "Icon" }));
+	const auto sourceIcon = appDirIconPath(desktopEntryIcon(templatePath));
 	if (!sourceIcon)
 		return std::unexpected(sourceIcon.error());
 

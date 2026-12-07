@@ -85,15 +85,18 @@ those of `QFontMetrics`.
 
 ### Qt/std interoperation and small helpers
 
+The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code built without Qt Gui, such as test builds, console applications and the libraries they link, includes them without linking qtutils, which needs Qt Gui and Widgets.
+
 | Header | Facility |
 |---|---|
-| `qtcore_helpers/catch_qt.hpp` | Catch2 with printers and `std::ostream` operators for `QString`, `QStringView`, `QLatin1StringView`, `QByteArray` and `QChar`; test sources that use Qt include it instead of `catch.hpp`. Header-only: a test build adds qtutils to its include path without linking it. |
+| `qtcore_helpers/catch_qt.hpp` | Catch2 with printers and `std::ostream` operators for `QString`, `QStringView`, `QLatin1StringView`, `QByteArray` and `QChar`; test sources that use Qt include it instead of `catch.hpp`. |
 | `qtcore_helpers/displayformatting.hpp` | Text for display: file sizes in IEC units, time intervals, the variant of a UI string for the platform built for, and text that word wrap breaks only between its separator-delimited items. |
 | `qtcore_helpers/qdatetime_helpers.hpp` | Converts between `QDateTime` and Unix `time_t` seconds. |
 | `qtcore_helpers/qdebug_helpers.hpp` | `QDebug` output for `std::string` and hexadecimal `std::array` data. |
 | `qtcore_helpers/qstring_hash.hpp` | `QStringHash`: transparent, avalanching rapidhash of the UTF-16 data; with `std::equal_to<>`, a `QString`-keyed hash map finds keys by `QStringView`. |
 | `qtcore_helpers/qstring_helpers.hpp` | `QSL` and `QL1` aliases for `QStringLiteral` and `QLatin1String`. |
 | `qtcore_helpers/qt_helpers.hpp` | `CR` assignment sink that asserts a Qt `connect()` result. |
+| `qtcore_helpers/xdgkeyfile.hpp` | Reads the key files of freedesktop.org's Desktop Entry Specification (desktop entries, `mimeapps.list`, thumbnailer entries) into groups of raw values; unescapes string, list and localized values. |
 | `std_helpers/qt_container_helpers.hpp` | Copying/moving conversion from Qt containers to `std::vector`, typed conversion, and conversion from simple standard containers to Qt containers. |
 | `windows/windowsutils.h` | Windows-only conversion of a `QString` path to a normalized null-terminated wide-character array, adding the extended-length prefix to drive-absolute paths. |
 
