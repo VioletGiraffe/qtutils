@@ -32,10 +32,12 @@ RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <array>
+#include <expected>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #endif
 
@@ -55,6 +57,10 @@ QImage systemThumbnail(const QString& path, const int requestedSize, const Thumb
 namespace {
 
 constexpr int thumbnailerTimeoutMs = 10'000;
+
+// The standard's per-program folder for failure records. The program is this code: it decides which thumbnailer runs, and how.
+// Bump the number when a change could make a recorded file succeed.
+constexpr QLatin1StringView failFolder{ "fail/qtutils-thumbnail-factory-1" };
 
 struct CacheFolder
 {
@@ -92,6 +98,18 @@ constexpr std::array<CacheFolder, 4> cacheFolders{ {
 		return QFileInfo{ thumbnailPath }.lastModified() >= fileModified;
 
 	return thumbnailMTime.toLongLong() == fileModified.toSecsSinceEpoch();
+}
+
+// Null when the cache file is missing, unreadable or not current
+[[nodiscard]] QImage currentCachedImage(const QString& cachePath, const QDateTime& fileModified)
+{
+	// Opened here: a reader given a missing file by name retries it with every image format's extension appended
+	QFile cacheFile{ cachePath };
+	if (!cacheFile.open(QIODevice::ReadOnly))
+		return {};
+
+	const QImage image = QImageReader{ &cacheFile, "png" }.read();
+	return !image.isNull() && isCurrent(image, cachePath, fileModified) ? image : QImage{};
 }
 
 struct Thumbnailer
@@ -225,15 +243,21 @@ struct Thumbnailer
 	return expanded;
 }
 
-// Null when the thumbnailer fails, runs out of time or is cancelled
-[[nodiscard]] QImage runThumbnailer(const Thumbnailer& thumbnailer, const QString& inputPath, const int size, const std::atomic_bool* cancelled)
+enum class ThumbnailerFailure {
+	FailedOnFile, // Exited with an error, crashed, or made no readable image
+	NotRunToTheEnd, // Not started, timed out or cancelled
+};
+
+[[nodiscard]] std::expected<QImage, ThumbnailerFailure> runThumbnailer(const Thumbnailer& thumbnailer, const QString& inputPath, const int size, const std::atomic_bool* cancelled)
 {
+	const auto notRunToTheEnd = std::unexpected{ ThumbnailerFailure::NotRunToTheEnd };
+
 	// A sandboxed thumbnailer gets the path a symlink leads to: bubblewrap refuses a symlink as a mount point, and the symlink
 	// itself can be in a folder the sandbox hides, such as /tmp
 	const QString bubblewrap = usableBubblewrap();
 	const QString thumbnailerInput = bubblewrap.isEmpty() ? inputPath : QFileInfo{ inputPath }.canonicalFilePath();
 	if (thumbnailerInput.isEmpty())
-		return {};
+		return notRunToTheEnd;
 
 	// The output has GNOME's name in /tmp: Ubuntu's AppArmor profile lets evince-thumbnailer write nowhere else
 	//   sandboxed - sandboxTmp is the sandbox's /tmp
@@ -245,7 +269,7 @@ struct Thumbnailer
 	{
 		sandboxTmp.emplace();
 		if (!sandboxTmp->isValid())
-			return {};
+			return notRunToTheEnd;
 
 		outputPath = sandboxTmp->filePath(QStringLiteral("gnome-desktop-thumbnailer.png"));
 		thumbnailerOutputPath = QStringLiteral("/tmp/gnome-desktop-thumbnailer.png");
@@ -253,7 +277,7 @@ struct Thumbnailer
 	else
 	{
 		if (!outputFile.open())
-			return {};
+			return notRunToTheEnd;
 
 		outputFile.close();
 		outputPath = thumbnailerOutputPath = outputFile.fileName();
@@ -278,7 +302,7 @@ struct Thumbnailer
 	process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
 	process.start(program, arguments);
 	if (!process.waitForStarted())
-		return {};
+		return notRunToTheEnd;
 
 	QElapsedTimer running;
 	running.start();
@@ -290,27 +314,37 @@ struct Thumbnailer
 			if (const qint64 pid = process.processId(); pid > 0)
 				::kill(-static_cast<pid_t>(pid), SIGKILL);
 			process.waitForFinished();
-			return {};
+			return notRunToTheEnd;
 		}
 	}
 
 	if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-		return {};
+		return std::unexpected{ ThumbnailerFailure::FailedOnFile };
 
-	return QImage{ outputPath };
+	QImage image{ outputPath };
+	if (image.isNull())
+		return std::unexpected{ ThumbnailerFailure::FailedOnFile };
+
+	return image;
 }
 
 // Written to a temporary file, then renamed, as the standard requires; the folders and the file are the user's alone
-void storeInCache(QImage thumbnail, const QString& thumbnailsFolder, const QString& sizeFolder, const QString& fileName, const QByteArray& uri, const QDateTime& fileModified)
+// subfolder: a path under thumbnailsFolder, such as "large"
+void storeInCache(QImage thumbnail, const QString& thumbnailsFolder, const QString& subfolder, const QString& fileName, const QByteArray& uri, const QDateTime& fileModified)
 {
 	constexpr QFile::Permissions ownerOnlyFolder = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
 	QDir{}.mkpath(QFileInfo{ thumbnailsFolder }.absolutePath());
-	QDir{}.mkdir(thumbnailsFolder, ownerOnlyFolder);
-	QDir{}.mkdir(sizeFolder, ownerOnlyFolder);
+	QString folder = thumbnailsFolder;
+	QDir{}.mkdir(folder, ownerOnlyFolder);
+	for (const QString& name : subfolder.split('/'))
+	{
+		folder += '/' + name;
+		QDir{}.mkdir(folder, ownerOnlyFolder);
+	}
 
 	thumbnail.setText(QStringLiteral("Thumb::URI"), QString::fromLatin1(uri));
 	thumbnail.setText(QStringLiteral("Thumb::MTime"), QString::number(fileModified.toSecsSinceEpoch()));
-	const QString path = sizeFolder + '/' + fileName;
+	const QString path = folder + '/' + fileName;
 	QSaveFile file{ path };
 	if (file.open(QIODevice::WriteOnly) && thumbnail.save(&file, "PNG") && file.commit())
 		QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
@@ -337,13 +371,7 @@ QImage systemThumbnail(const QString& path, const int requestedSize, const Thumb
 		if (folder.size < smallestSize)
 			continue;
 
-		// Opened here: a reader given a missing file by name retries it with every image format's extension appended
-		QFile thumbnailFile{ thumbnailsFolder + '/' + folder.name + '/' + fileName };
-		if (!thumbnailFile.open(QIODevice::ReadOnly))
-			continue;
-
-		const QImage image = QImageReader{ &thumbnailFile, "png" }.read();
-		if (!image.isNull() && isCurrent(image, thumbnailFile.fileName(), modified))
+		if (const QImage image = currentCachedImage(thumbnailsFolder + '/' + folder.name + '/' + fileName, modified); !image.isNull())
 			return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 	}
 
@@ -351,21 +379,35 @@ QImage systemThumbnail(const QString& path, const int requestedSize, const Thumb
 	if (source == ThumbnailSource::CacheOnly || absolutePath.startsWith(thumbnailsFolder + '/') || (cancelled && cancelled->load()))
 		return {};
 
+	if (!currentCachedImage(thumbnailsFolder + '/' + failFolder + '/' + fileName, modified).isNull())
+		return {};
+
 	const std::optional<Thumbnailer> thumbnailer = thumbnailerFor(absolutePath);
 	if (!thumbnailer)
 		return {};
 
 	const CacheFolder& folder = *std::ranges::find_if(cacheFolders, [smallestSize](const CacheFolder& f) { return f.size >= smallestSize; });
-	QImage image = runThumbnailer(*thumbnailer, absolutePath, folder.size, cancelled);
-	if (image.isNull())
+	std::expected<QImage, ThumbnailerFailure> made = runThumbnailer(*thumbnailer, absolutePath, folder.size, cancelled);
+	if (!made)
+	{
+		// The standard records no failure for a file the program cannot read
+		if (made.error() == ThumbnailerFailure::FailedOnFile && source == ThumbnailSource::CacheOrExtract && file.isReadable())
+		{
+			// The standard's empty PNG: Qt writes no image without pixels
+			QImage failureRecord{ 1, 1, QImage::Format_ARGB32 };
+			failureRecord.fill(Qt::transparent);
+			storeInCache(std::move(failureRecord), thumbnailsFolder, failFolder, fileName, uri, modified);
+		}
 		return {};
+	}
 
+	QImage& image = *made;
 	// A thumbnailer can ignore %s, and the cache holds no thumbnail larger than its folder's size
 	if (image.width() > folder.size || image.height() > folder.size)
 		image = image.scaled(folder.size, folder.size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 
 	if (source == ThumbnailSource::CacheOrExtract)
-		storeInCache(image, thumbnailsFolder, thumbnailsFolder + '/' + folder.name, fileName, uri, modified);
+		storeInCache(image, thumbnailsFolder, folder.name, fileName, uri, modified);
 
 	return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }

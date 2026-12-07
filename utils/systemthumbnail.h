@@ -18,4 +18,6 @@ RESTORE_COMPILER_WARNINGS
 //   A thumbnailer runs under bubblewrap when it works here: the file system read-only, no network, nothing writable but a private /tmp.
 //   A thumbnailer is killed after 10 s, or once cancelled is set.
 //   CacheOrExtract stores the thumbnail a thumbnailer made in the cache.
+//   CacheOrExtract also records, under the cache's fail/ folder, a file its thumbnailer fails on: no thumbnailer runs for it again until the file changes.
+//   A timeout or a cancel is not recorded.
 [[nodiscard]] QImage systemThumbnail(const QString& path, int requestedSize, ThumbnailSource source, const std::atomic_bool* cancelled = nullptr);
