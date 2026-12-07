@@ -1,6 +1,14 @@
 # Qt image quirks
 
-Known `QImage` traps with their remedies.
+Known `QImage` and `QImageReader` traps with their remedies.
+
+## Reading with QImageReader
+
+- `QImageReader::text()` and `textKeys()` cut a key at its first `:` (Qt 6.12.1, `qt_getImageTextFromDescription`): a
+  PNG's `Thumb::MTime` comes back as the key `Thumb`. The `QImage` that `read()` returns keeps the full keys: read the
+  text from it.
+- A `QImageReader` given a file name that cannot be opened tries the name again with every image format's extension
+  appended. Open the file first and give the reader the device.
 
 ## Format queries
 
