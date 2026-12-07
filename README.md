@@ -75,6 +75,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | `utils/painterutils.h` | `snappedToDevicePixel`: the nearest logical point on a whole device pixel of a painter's surface. `roundedUpTextWidth`: the width of a rect that holds text whole. |
 | `utils/resources.h` | Reads a Qt resource into `QByteArray` or `QString`. |
 | `utils/scoped_cursor.h` | `ScopedWaitCursor`: the application-wide wait cursor for the lifetime of a scope. |
+| `utils/systemthumbnail.h` | Windows and macOS: cpputils' system thumbnail of a file as a `QImage`. |
 | `widgets/widgetutils.h` | Recursive layout visibility, main-window/hierarchy lookup, non-invasive native owner handles, screen selection, centered geometry, and widget centering helpers; a callback on a window's first activation after the user returns from another application; sRGB window tagging on macOS. |
 | `string/stringutils.h` | Computes the zero-based line number at a `QString` position. |
 
