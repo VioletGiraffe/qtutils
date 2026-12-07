@@ -8,9 +8,14 @@ DISABLE_COMPILER_WARNINGS
 #include <QString>
 RESTORE_COMPILER_WARNINGS
 
+#include <atomic>
+
 // The thumbnail the system's file manager shows for a file, in QImage::Format_ARGB32_Premultiplied. Null when there is none.
-// Windows, macOS: cpputils' systemThumbnail; see there for the size, the threads and the blocking.
-// Linux, FreeBSD: the freedesktop.org thumbnail cache only, whatever the source. Any thread; blocks on reading the files.
-//   The image is the smallest cached size at least requestedSize, up to the cache's largest, 1024 px.
-//   A thumbnail without Thumb::MTime counts as current when it is no older than the file.
-[[nodiscard]] QImage systemThumbnail(const QString& path, int requestedSize, ThumbnailSource source);
+// Windows, macOS: cpputils' systemThumbnail; see there for the size, the threads and the blocking. cancelled is ignored.
+// Linux, FreeBSD: the freedesktop.org thumbnail cache, else the installed thumbnailer for the file's MIME type. Any thread; blocks.
+//   The image is the smallest cache size at least requestedSize, up to the cache's largest, 1024 px.
+//   A cached thumbnail without Thumb::MTime counts as current when it is no older than the file.
+//   A thumbnailer runs under bubblewrap when it works here: the file system read-only, no network, nothing writable but a private /tmp.
+//   A thumbnailer is killed after 10 s, or once cancelled is set.
+//   CacheOrExtract stores the thumbnail a thumbnailer made in the cache.
+[[nodiscard]] QImage systemThumbnail(const QString& path, int requestedSize, ThumbnailSource source, const std::atomic_bool* cancelled = nullptr);
