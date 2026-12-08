@@ -11,8 +11,14 @@ RESTORE_COMPILER_WARNINGS
 #include <functional>
 
 // Fixups for Qt styling behaviors that QSS cannot express or repair on its own; the why of each is
-// in docs/qt-styling-quirks.md. All are installed once at startup and resolve their parameters
+// in docs/qt-styling-quirks.md. The classes are installed once at startup and resolve their parameters
 // through a provider at each use, so they follow a live theme change with nothing to re-install.
+
+class QFont;
+
+// Under an application stylesheet a setFont() lasts only until the widget's next repolish. A font in the widget's own stylesheet stays.
+// Replaces the widget's own stylesheet. Requires Q_OBJECT in the widget's class: the rule selects the class by name, its subclasses and children not.
+void setFontThroughStyleSheet(QWidget& widget, const QFont& font);
 
 // The private combo popup's opaque viewport defeats QSS border-radius, so this paints the popup's
 // rounded surface itself. Install as an application-wide event filter.

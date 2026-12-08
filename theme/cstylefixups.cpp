@@ -6,9 +6,11 @@ DISABLE_COMPILER_WARNINGS
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QEvent>
+#include <QFont>
 #include <QPainter>
 #include <QPen>
 #include <QPushButton>
+#include <QStringList>
 #include <QStyleOption>
 #include <QVariant>
 #include <QWidget>
@@ -26,6 +28,23 @@ namespace {
 }
 
 } // namespace
+
+void setFontThroughStyleSheet(QWidget& widget, const QFont& font)
+{
+	const QString size = font.pointSizeF() > 0 ? QString::number(font.pointSizeF()) + QStringLiteral("pt") : QString::number(font.pixelSize()) + QStringLiteral("px");
+	QStringList decorations;
+	if (font.underline())
+		decorations.push_back(QStringLiteral("underline"));
+	if (font.overline())
+		decorations.push_back(QStringLiteral("overline"));
+	if (font.strikeOut())
+		decorations.push_back(QStringLiteral("line-through"));
+
+	const QString declarations = QStringLiteral("font-family: \"%1\"; font-size: %2; font-weight: %3; font-style: %4; text-decoration: %5;")
+		.arg(font.family(), size, QString::number(font.weight()), font.italic() ? QStringLiteral("italic") : QStringLiteral("normal"),
+			decorations.isEmpty() ? QStringLiteral("none") : decorations.join(' '));
+	widget.setStyleSheet(QStringLiteral(".%1 { %2 }").arg(QLatin1StringView{ widget.metaObject()->className() }, declarations));
+}
 
 CComboPopupRounder::CComboPopupRounder(FrameProvider frame, QObject* parent) :
 	QObject{ parent },

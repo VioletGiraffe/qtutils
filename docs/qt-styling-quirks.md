@@ -166,6 +166,17 @@ A cursor in a colour of its own is the widget's to paint. `CTextCursorHidingStyl
   palette propagation skips widgets with `WA_StyleSheet` unless `AA_UseStyleSheetPropagationInWidgetStyles` is set.
   The widget still receives `QEvent::PaletteChange`, from the repolish.
 
+## Widget fonts
+
+Under an application stylesheet, a `setFont()` lasts only until the widget's next repolish:
+
+- `QStyleSheetStyle` saves a widget's font at its first polish and restores it at every unpolish: an application stylesheet change, or an explicit `unpolish()`/`polish()`.
+- `QWidget::setFont()` updates that saved copy only for a widget with a stylesheet of its own.
+- A widget can be polished long before it is shown and before the code that sets its font runs: a `QStackedWidget` polishes its first page as it adds it.
+- Fonts do not propagate from parent to child: `QWidgetPrivate::naturalWidgetFont` skips widgets with `WA_StyleSheet` unless `AA_UseStyleSheetPropagationInWidgetStyles` is set. A widget without a font of its own takes `QApplication::font(widget)`, the platform's font for its class: on Windows, an item view gets the system's Segoe UI 9 whatever the application font. A font set on a parent does not reach it.
+
+Put the font in the widget's own stylesheet instead: every repolish applies it again. `setFontThroughStyleSheet()` ([`theme/cstylefixups.h`](../theme/cstylefixups.h)) does that.
+
 ## Conventions
 
 Widely used declarations that quietly encode a look. Adopt or reject per app - they are reproduced here so the
