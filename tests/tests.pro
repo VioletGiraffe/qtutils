@@ -37,5 +37,6 @@ mac*|linux*|freebsd{
 
 SOURCES += \
 	main.cpp \
+	findmatchespopup_test.cpp \
 	lightningfastviewersearch_test.cpp \
 	texteditsearch_test.cpp

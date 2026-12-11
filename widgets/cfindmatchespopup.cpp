@@ -136,6 +136,11 @@ CFindMatchesPopup::CFindMatchesPopup(std::shared_ptr<const std::vector<MatchRang
 	assert_r(_matches && !_matches->empty());
 	assert_r(_matches->size() <= static_cast<size_t>(std::numeric_limits<int>::max())); // QAbstractItemModel counts rows in int; the stored matches are capped well below
 
+	// The overrides require the model: setWindowFlags lays the rows out when a style sheet applies
+	const auto rowCount = static_cast<int>(_matches->size());
+	setModel(new MatchListModel{ rowCount, this });
+	setItemDelegate(new MatchRowDelegate{ [this](int row) { return _describeMatch((*_matches)[static_cast<size_t>(row)]); }, rowCount, this });
+
 	setWindowFlags(Qt::Popup);
 	setAttribute(Qt::WA_DeleteOnClose);
 	viewport()->setAttribute(Qt::WA_Hover); // Hover events repaint the row under the mouse
@@ -143,9 +148,6 @@ CFindMatchesPopup::CFindMatchesPopup(std::shared_ptr<const std::vector<MatchRang
 	setEditTriggers(QAbstractItemView::NoEditTriggers);
 	setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
-	const auto rowCount = static_cast<int>(_matches->size());
-	setModel(new MatchListModel{ rowCount, this });
-	setItemDelegate(new MatchRowDelegate{ [this](int row) { return _describeMatch((*_matches)[static_cast<size_t>(row)]); }, rowCount, this });
 	_rowHeight = std::max(sizeHintForRow(0), 1);
 
 	// Before the connection below: the host already has this match selected
