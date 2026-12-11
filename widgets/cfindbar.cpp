@@ -81,7 +81,7 @@ CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 	const QString listMatchesText = tr("Show &list") + QStringLiteral(" ≡");
 	_listMatchesButton = addToolButton(listMatchesText, tr("List the matches (%1)").arg(QKeySequence::mnemonic(listMatchesText).toString(QKeySequence::NativeText)));
 	_listMatchesButton->setEnabled(false);
-	connect(_listMatchesButton, &QToolButton::clicked, this, &CFindBar::openMatchList);
+	connect(_listMatchesButton, &QToolButton::clicked, this, &CFindBar::toggleMatchList);
 
 	_statusLabel = new QLabel;
 
@@ -321,8 +321,15 @@ QRect CFindBar::contentArea() const
 
 static constexpr int64_t matchExcerptContextLength = 60;
 
-void CFindBar::openMatchList()
+void CFindBar::toggleMatchList()
 {
+	// A popup that exists, shown or closed and awaiting deletion, is closed and none opens: the press that closes it may be replayed to the button
+	if (_matchesPopup)
+	{
+		_matchesPopup->close();
+		return;
+	}
+
 	assert_and_return_r(parentWidget() && _searchInterface, );
 
 	std::shared_ptr<const std::vector<MatchRange>> matches = _searchInterface->countedMatches();

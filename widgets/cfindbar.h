@@ -117,7 +117,7 @@ private:
 	[[nodiscard]] CFadingNotice* notice();
 	void showWrapAroundNotice(bool backward);
 	void showCountProgress(const MatchCount& count);
-	void openMatchList();
+	void toggleMatchList();
 
 private:
 	std::unique_ptr<SearchInterface> _searchInterface;

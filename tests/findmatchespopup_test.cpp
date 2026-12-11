@@ -7,7 +7,11 @@
 
 
 DISABLE_COMPILER_WARNINGS
+#include <QAbstractItemView>
 #include <QApplication>
+#include <QMouseEvent>
+#include <QPointF>
+#include <QPointer>
 #include <QRect>
 #include <QScopeGuard>
 #include <QString>
@@ -18,7 +22,17 @@ RESTORE_COMPILER_WARNINGS
 #include <memory>
 #include <vector>
 
-// Under a style sheet, the popup's own setWindowFlags sends StyleChange, which lays the rows out before the constructor returns
+static std::shared_ptr<const std::vector<MatchRange>> threeMatches()
+{
+	return std::make_shared<const std::vector<MatchRange>>(std::vector<MatchRange>{ { 0, 1 }, { 5, 1 }, { 9, 1 } });
+}
+
+static MatchDescription describeMatch(MatchRange match)
+{
+	return MatchDescription{ QString::number(match.start), QStringLiteral("x"), 0, 1 };
+}
+
+// An application style sheet sends StyleChange, which lays the list's rows out: the list must have its model by then
 TEST_CASE("Matches popup opens under an application style sheet", "[findmatchespopup]")
 {
 	const QString previousStyleSheet = qApp->styleSheet();
@@ -26,18 +40,27 @@ TEST_CASE("Matches popup opens under an application style sheet", "[findmatchesp
 	qApp->setStyleSheet(QStringLiteral("QWidget { }"));
 
 	QWidget host;
-	const auto matches = std::make_shared<const std::vector<MatchRange>>(std::vector<MatchRange>{ { 0, 1 }, { 5, 1 }, { 9, 1 } });
 	std::vector<int64_t> selectedIndexes;
-	auto* popup = new CFindMatchesPopup{
-		matches,
-		1,
-		[](MatchRange match) { return MatchDescription{ QString::number(match.start), QStringLiteral("x"), 0, 1 }; },
-		[&](int64_t index, MatchRange /*match*/) { selectedIndexes.push_back(index); },
-		&host
-	};
+	auto* popup = new CFindMatchesPopup{ threeMatches(), 1, describeMatch, [&](int64_t index, MatchRange /*match*/) { selectedIndexes.push_back(index); }, &host };
 	popup->popUp(QRect{ 0, 0, 300, 300 }, Qt::TopEdge);
 
-	CHECK(popup->currentIndex().row() == 1);
+	const auto* const list = popup->findChild<QAbstractItemView*>();
+	REQUIRE(list);
+	CHECK(list->currentIndex().row() == 1);
 	CHECK(selectedIndexes.empty());
 	popup->close();
+}
+
+// An open popup receives every press, those outside it included
+TEST_CASE("Matches popup closes on a click outside it", "[findmatchespopup]")
+{
+	QWidget host;
+	const QPointer<CFindMatchesPopup> popup = new CFindMatchesPopup{ threeMatches(), -1, describeMatch, [](int64_t /*index*/, MatchRange /*match*/) {}, &host };
+	popup->popUp(QRect{ 0, 0, 300, 300 }, Qt::TopEdge);
+	REQUIRE(popup->isVisible());
+
+	const QPointF outside{ -10, -10 };
+	QMouseEvent press{ QEvent::MouseButtonPress, outside, popup->mapToGlobal(outside), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier };
+	QApplication::sendEvent(popup.data(), &press);
+	CHECK(!popup->isVisible());
 }
