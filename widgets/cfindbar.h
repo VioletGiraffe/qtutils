@@ -5,6 +5,7 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QFrame>
 #include <QKeySequence>
 #include <QList>
@@ -15,6 +16,7 @@ RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 class CFadingNotice;
 class CFindMatchesPopup;
@@ -24,16 +26,18 @@ class QCheckBox;
 class QLabel;
 class QRegularExpression;
 class QShowEvent;
+class QTimer;
 class QToolButton;
 
 // Find bar: a pattern field with history, previous and next, case, whole-word, regex and highlight-all toggles, a status label, a close button.
 //   Searches through the SearchInterface set with setSearchInterface(); searchinterfaces.h implements it for QTextEdit, QPlainTextEdit and CLightningFastViewerWidget.
 //   A wrap-around shows a fading notice over the larger part of the parent above or below the bar, where a top or bottom bar's content is.
-//   After a successful search, countMatches() numbers the match, with a second to count per search.
-//   With a count, the list button opens the matches listMatches() finds, numbered as the count numbers them; see CFindMatchesPopup.
+//   After a successful search, countMatches() counts every match in short steps on a timer, numbering the found one; a long count shows its progress in the notice.
+//   Once the count is complete, the list button opens the counted matches, numbered as the count numbers them; see CFindMatchesPopup.
 //   The host must add findActions() to a visible widget of its window, e.g. a menu: shortcuts on the hidden bar never fire.
 //   Hidden until any of its actions; only Find moves the focus into it. Enter searches forward, Shift+Enter backward.
-//   While visible, the bar takes Esc from its window's shortcuts and hides on it; a widget that handles Esc itself still gets it first.
+//   While visible, the bar takes Esc from its window's shortcuts: Esc stops a count in progress, which the next search resumes, and otherwise hides the bar.
+//   A widget that handles Esc itself still gets it first.
 //   Hiding on Esc or the close button moves focus from the bar back to the widget focused before activate().
 //   Derives QFrame: a stylesheet background does not paint on a plain QWidget subclass.
 class CFindBar final : public QFrame
@@ -48,13 +52,13 @@ public:
 		// Both wrap around at either end
 		virtual FindResult find(const QString& pattern, QTextDocument::FindFlags flags) = 0;
 		virtual FindResult find(const QRegularExpression& pattern, QTextDocument::FindFlags flags) = 0;
-		// Both count the matches a forward find steps through, until the deadline; highlight: also highlight them, until the next count or clearHighlights()
+		// Both count the matches a forward find steps through, until the deadline. A call for the pattern and flags of the last count resumes it.
+		// highlight: also highlight them, until the next count or clearHighlights()
 		virtual MatchCount countMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) = 0;
 		virtual MatchCount countMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) = 0;
 		virtual void clearHighlights() = 0;
-		// Both list the matches a forward find steps through, until the deadline
-		virtual MatchList listMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline) = 0;
-		virtual MatchList listMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline) = 0;
+		// The matches the last count stored, in order; null before any count
+		[[nodiscard]] virtual std::shared_ptr<const std::vector<MatchRange>> countedMatches() const = 0;
 		// contextLength: the most characters of the match's line to include on either side of the match
 		virtual MatchDescription describeMatch(MatchRange match, int64_t contextLength) = 0;
 		// Makes the match the current one, as a search stopping at it does
@@ -93,8 +97,14 @@ private:
 
 	// Shows the bar; activates it instead of searching while the pattern is empty
 	void findMatch(bool backward);
-	// Counts the matches of the pattern and options in the bar, highlighting them if Highlight all is on
+	// Counts on the matches of the pattern and options in the bar, highlighting them if Highlight all is on; the timer counts on while there are more
 	void updateMatchCount();
+	// One step of updateMatchCount(), until the deadline
+	void continueMatchCount(QDeadlineTimer deadline);
+	// Counts on the matches of the pattern and options in the bar until the deadline, highlighting them if Highlight all is on
+	[[nodiscard]] MatchCount countMatchesUntil(QDeadlineTimer deadline);
+	// Leaves the count as far as it got
+	void stopMatchCount();
 	// FindCaseSensitively and FindWholeWords as the option boxes set them
 	[[nodiscard]] QTextDocument::FindFlags optionFlags() const;
 	void clearMatchCount();
@@ -103,7 +113,10 @@ private:
 	void setPatternErrorTint(bool on);
 	// The larger part of the parent above or below the bar, where a top or bottom bar's content is; in the parent's coordinates
 	[[nodiscard]] QRect contentArea() const;
+	// Created on first use; null without a parent to show it over
+	[[nodiscard]] CFadingNotice* notice();
 	void showWrapAroundNotice(bool backward);
+	void showCountProgress(const MatchCount& count);
 	void openMatchList();
 
 private:
@@ -123,8 +136,11 @@ private:
 	QLabel* _countLabel = nullptr;
 	QToolButton* _listMatchesButton = nullptr;
 	QLabel* _statusLabel = nullptr;
-	CFadingNotice* _wrapAroundNotice = nullptr; // A child of the parent, created on the first wrap-around
+	CFadingNotice* _notice = nullptr; // A child of the parent: the wrap-around notice and the count's progress
 	QPointer<CFindMatchesPopup> _matchesPopup;
+	QTimer* _countTimer = nullptr; // Active while a count goes on
+	QElapsedTimer _countElapsed; // Since the count's timer started
 	MatchCount _matchCount; // As _countLabel shows it; all zero while it is empty
 	bool _patternErrorTint = false;
+	bool _countProgressShown = false; // The notice shows the count's progress
 };

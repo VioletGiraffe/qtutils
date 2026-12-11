@@ -5,20 +5,22 @@
 DISABLE_COMPILER_WARNINGS
 #include <QAbstractListModel>
 #include <QApplication>
+#include <QCursor>
 #include <QKeyEvent>
+#include <QPaintEvent>
 #include <QPainter>
+#include <QScrollBar>
 #include <QStyle>
 #include <QStyledItemDelegate>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace {
 
-constexpr int maxMatchListRows = 1'000'000; // Rows past it are not listed: QAbstractItemModel counts rows in int
-
-// The display role holds the 1-based row number, for keyboard search; the delegate paints the rest
+// The display role holds the 1-based row number, which sizes the rows; the delegate paints the rest
 class MatchListModel final : public QAbstractListModel
 {
 public:
@@ -125,26 +127,26 @@ void MatchRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
 
 } // namespace
 
-CFindMatchesPopup::CFindMatchesPopup(std::vector<MatchRange> matches, int64_t currentIndex, DescribeMatch describeMatch, SelectMatch selectMatch, QWidget* parent) :
-	QListView{ parent },
+CFindMatchesPopup::CFindMatchesPopup(std::shared_ptr<const std::vector<MatchRange>> matches, int64_t currentIndex, DescribeMatch describeMatch, SelectMatch selectMatch, QWidget* parent) :
+	QAbstractItemView{ parent },
 	_matches{ std::move(matches) },
 	_describeMatch{ std::move(describeMatch) },
 	_selectMatch{ std::move(selectMatch) }
 {
-	assert_r(!_matches.empty());
-	if (_matches.size() > static_cast<size_t>(maxMatchListRows))
-		_matches.resize(static_cast<size_t>(maxMatchListRows));
+	assert_r(_matches && !_matches->empty());
+	assert_r(_matches->size() <= static_cast<size_t>(std::numeric_limits<int>::max())); // QAbstractItemModel counts rows in int; the stored matches are capped well below
 
 	setWindowFlags(Qt::Popup);
 	setAttribute(Qt::WA_DeleteOnClose);
-	setUniformItemSizes(true);
+	viewport()->setAttribute(Qt::WA_Hover); // Hover events repaint the row under the mouse
 	setSelectionMode(QAbstractItemView::SingleSelection);
 	setEditTriggers(QAbstractItemView::NoEditTriggers);
 	setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
-	const int rowCount = static_cast<int>(_matches.size());
+	const auto rowCount = static_cast<int>(_matches->size());
 	setModel(new MatchListModel{ rowCount, this });
-	setItemDelegate(new MatchRowDelegate{ [this](int row) { return _describeMatch(_matches[static_cast<size_t>(row)]); }, rowCount, this });
+	setItemDelegate(new MatchRowDelegate{ [this](int row) { return _describeMatch((*_matches)[static_cast<size_t>(row)]); }, rowCount, this });
+	_rowHeight = std::max(sizeHintForRow(0), 1);
 
 	// Before the connection below: the host already has this match selected
 	if (currentIndex >= 0 && currentIndex < rowCount)
@@ -152,7 +154,7 @@ CFindMatchesPopup::CFindMatchesPopup(std::vector<MatchRange> matches, int64_t cu
 
 	const auto selectRowMatch = [this](const QModelIndex& row) {
 		if (row.isValid())
-			_selectMatch(row.row(), _matches[static_cast<size_t>(row.row())]);
+			_selectMatch(row.row(), (*_matches)[static_cast<size_t>(row.row())]);
 	};
 	connect(selectionModel(), &QItemSelectionModel::currentRowChanged, this, selectRowMatch);
 	connect(this, &QAbstractItemView::clicked, this, selectRowMatch); // The current row too: the host may have scrolled away from its match
@@ -161,14 +163,14 @@ CFindMatchesPopup::CFindMatchesPopup(std::vector<MatchRange> matches, int64_t cu
 
 void CFindMatchesPopup::popUp(const QRect& globalArea, Qt::Edge anchorEdge)
 {
-	const int rowsHeight = sizeHintForRow(0) * model()->rowCount() + 2 * frameWidth();
+	const int64_t rowsHeight = int64_t{ _rowHeight } * model()->rowCount() + 2 * frameWidth();
 	QRect popupRect = globalArea;
 	if (rowsHeight < popupRect.height())
 	{
 		if (anchorEdge == Qt::BottomEdge)
-			popupRect.setTop(popupRect.bottom() + 1 - rowsHeight);
+			popupRect.setTop(popupRect.bottom() + 1 - static_cast<int>(rowsHeight));
 		else
-			popupRect.setHeight(rowsHeight);
+			popupRect.setHeight(static_cast<int>(rowsHeight));
 	}
 
 	setGeometry(popupRect);
@@ -187,6 +189,183 @@ void CFindMatchesPopup::keyPressEvent(QKeyEvent* event)
 		close();
 		return;
 	default:
-		QListView::keyPressEvent(event);
+		QAbstractItemView::keyPressEvent(event);
 	}
+}
+
+QRect CFindMatchesPopup::visualRect(const QModelIndex& index) const
+{
+	if (!index.isValid())
+		return {};
+
+	// A row far out of view sits just past the viewport's edge instead: its pixel offset can exceed int
+	const int64_t top = int64_t{ index.row() - verticalScrollBar()->value() } * _rowHeight;
+	return { 0, static_cast<int>(std::clamp<int64_t>(top, -_rowHeight, viewport()->height())), viewport()->width(), _rowHeight };
+}
+
+void CFindMatchesPopup::scrollTo(const QModelIndex& index, ScrollHint hint)
+{
+	if (!index.isValid())
+		return;
+
+	const int row = index.row();
+	const int firstVisible = verticalScrollBar()->value();
+	const int visibleRows = visibleRowCount();
+	switch (hint)
+	{
+	case EnsureVisible:
+		if (row < firstVisible)
+			verticalScrollBar()->setValue(row);
+		else if (row >= firstVisible + visibleRows)
+			verticalScrollBar()->setValue(row - visibleRows + 1);
+		break;
+	case PositionAtTop:
+		verticalScrollBar()->setValue(row);
+		break;
+	case PositionAtBottom:
+		verticalScrollBar()->setValue(row - visibleRows + 1);
+		break;
+	case PositionAtCenter:
+		verticalScrollBar()->setValue(row - visibleRows / 2);
+		break;
+	}
+}
+
+QModelIndex CFindMatchesPopup::indexAt(const QPoint& point) const
+{
+	if (point.y() < 0)
+		return {};
+
+	return model()->index(verticalScrollBar()->value() + point.y() / _rowHeight, 0); // Invalid past the last row
+}
+
+void CFindMatchesPopup::keyboardSearch(const QString& search)
+{
+	if (_sinceTyped.isValid() && _sinceTyped.elapsed() > QApplication::keyboardInputInterval())
+		_typedNumber.clear();
+	_sinceTyped.start();
+	_typedNumber += search;
+
+	bool isNumber = false;
+	const qlonglong number = _typedNumber.toLongLong(&isNumber);
+	if (!isNumber || number < 1)
+	{
+		_typedNumber.clear();
+		return;
+	}
+
+	setCurrentIndex(model()->index(static_cast<int>(std::min<qlonglong>(number, model()->rowCount())) - 1, 0));
+}
+
+void CFindMatchesPopup::paintEvent(QPaintEvent* event)
+{
+	QStyleOptionViewItem rowOption;
+	initViewItemOption(&rowOption);
+	const QModelIndex current = currentIndex();
+	const QModelIndex hovered = viewport()->underMouse() ? indexAt(viewport()->mapFromGlobal(QCursor::pos())) : QModelIndex{};
+
+	QPainter painter{ viewport() };
+	for (QModelIndex index = indexAt(event->rect().topLeft()); index.isValid(); index = index.siblingAtRow(index.row() + 1))
+	{
+		QStyleOptionViewItem option = rowOption;
+		option.rect = visualRect(index);
+		if (option.rect.top() > event->rect().bottom())
+			break;
+
+		option.state.setFlag(QStyle::State_Selected, selectionModel()->isSelected(index));
+		option.state.setFlag(QStyle::State_MouseOver, index == hovered);
+		option.state.setFlag(QStyle::State_HasFocus, index == current && hasFocus());
+		itemDelegate()->paint(&painter, option, index);
+	}
+}
+
+// The scroll bar counts rows: the default would scroll the viewport by that many pixels
+void CFindMatchesPopup::scrollContentsBy(int /*dx*/, int /*dy*/)
+{
+	viewport()->update();
+}
+
+void CFindMatchesPopup::updateGeometries()
+{
+	_rowHeight = std::max(sizeHintForRow(0), 1);
+	const int visibleRows = visibleRowCount();
+	verticalScrollBar()->setRange(0, std::max(model()->rowCount() - visibleRows, 0));
+	verticalScrollBar()->setPageStep(visibleRows);
+	verticalScrollBar()->setSingleStep(1);
+	QAbstractItemView::updateGeometries();
+}
+
+QModelIndex CFindMatchesPopup::moveCursor(CursorAction cursorAction, Qt::KeyboardModifiers /*modifiers*/)
+{
+	// Without a current row, any move starts at the first one
+	if (!currentIndex().isValid())
+		return model()->index(0, 0);
+
+	const int lastRow = model()->rowCount() - 1;
+	const int row = currentIndex().row();
+	switch (cursorAction)
+	{
+	case MoveUp:
+	case MovePrevious:
+		return model()->index(std::max(row - 1, 0), 0);
+	case MoveDown:
+	case MoveNext:
+		return model()->index(std::min(row + 1, lastRow), 0);
+	case MovePageUp:
+		return model()->index(std::max(row - visibleRowCount(), 0), 0);
+	case MovePageDown:
+		return model()->index(std::min(row + visibleRowCount(), lastRow), 0);
+	case MoveHome:
+		return model()->index(0, 0);
+	case MoveEnd:
+		return model()->index(lastRow, 0);
+	case MoveLeft:
+	case MoveRight:
+		break;
+	}
+
+	return currentIndex();
+}
+
+int CFindMatchesPopup::horizontalOffset() const
+{
+	return 0;
+}
+
+// Saturated: millions of rows can pass int's pixel range
+int CFindMatchesPopup::verticalOffset() const
+{
+	return static_cast<int>(std::min<int64_t>(int64_t{ verticalScrollBar()->value() } * _rowHeight, std::numeric_limits<int>::max()));
+}
+
+bool CFindMatchesPopup::isIndexHidden(const QModelIndex& /*index*/) const
+{
+	return false;
+}
+
+void CFindMatchesPopup::setSelection(const QRect& rect, QItemSelectionModel::SelectionFlags command)
+{
+	// Single selection: the row at the rectangle's top
+	if (const QModelIndex index = indexAt(rect.normalized().topLeft()); index.isValid())
+		selectionModel()->select(index, command);
+}
+
+QRegion CFindMatchesPopup::visualRegionForSelection(const QItemSelection& selection) const
+{
+	QRegion region;
+	for (const QItemSelectionRange& range : selection)
+	{
+		// Only the rows in view: the rest are not drawn
+		const int firstVisible = verticalScrollBar()->value();
+		const int top = std::max(range.top(), firstVisible);
+		const int bottom = std::min(range.bottom(), firstVisible + visibleRowCount());
+		if (top <= bottom)
+			region += visualRect(model()->index(top, 0)).united(visualRect(model()->index(bottom, 0)));
+	}
+	return region;
+}
+
+int CFindMatchesPopup::visibleRowCount() const
+{
+	return std::max(viewport()->height() / _rowHeight, 1);
 }

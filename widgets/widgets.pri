@@ -32,6 +32,7 @@ SOURCES += \
     $$PWD/cfadingnotice.cpp \
     $$PWD/cfindbar.cpp \
     $$PWD/cfindmatchespopup.cpp \
+    $$PWD/findresult.cpp \
     $$PWD/searchinterfaces.cpp \
     $$PWD/cclickablelabel.cpp \
     $$PWD/cplaintexteditwithlinenumbers.cpp \

@@ -21,7 +21,6 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <tuple>
@@ -1116,7 +1115,7 @@ void CLightningFastViewerWidget::copySelection(Region format)
 
 void CLightningFastViewerWidget::selectAll()
 {
-	const qsizetype size = (_mode == Mode::Hex) ? _data.size() : _text.size();
+	const qsizetype size = contentSize();
 	if (size == 0)
 		return;
 
@@ -1136,13 +1135,7 @@ CLightningFastViewerWidget::Highlight CLightningFastViewerWidget::highlightAt(qs
 	if (!_highlightCountedMatches || !_matchCounting)
 		return Highlight::None;
 
-	// Only the last match starting at or before 'offset' can cover it
-	const std::vector<MatchRange>& matches = _matchCounting->matches;
-	const auto next = std::upper_bound(matches.cbegin(), matches.cend(), offset, [](qsizetype at, const MatchRange& match) { return at < match.start; });
-	if (next != matches.cbegin() && offset < std::prev(next)->start + std::prev(next)->length)
-		return Highlight::OtherMatch;
-
-	return Highlight::None;
+	return matchesOverlapping(*_matchCounting->matches, offset, offset + 1).empty() ? Highlight::None : Highlight::OtherMatch;
 }
 
 const QBrush& CLightningFastViewerWidget::HighlightColors::fill(Highlight highlight) const
@@ -1347,8 +1340,7 @@ void CLightningFastViewerWidget::moveToStart()
 
 void CLightningFastViewerWidget::moveToEnd()
 {
-	const qsizetype size = (_mode == Mode::Hex) ? _data.size() : _text.size();
-	moveCursorTo(qMax(qsizetype(0), size - 1));
+	moveCursorTo(qMax(qsizetype(0), contentSize() - 1));
 }
 
 void CLightningFastViewerWidget::moveCursorTo(qsizetype offset)
@@ -1431,18 +1423,6 @@ static auto matchAcceptor(const Haystack& haystack, bool wholeWords)
 	return [&haystack, wholeWords](qsizetype pos, qsizetype len) { return len > 0 && (!wholeWords || isWholeWordMatch(haystack, pos, len)); };
 }
 
-// 'exp' with its case sensitivity set by FindCaseSensitively
-static QRegularExpression withCaseSensitivity(const QRegularExpression& exp, QTextDocument::FindFlags options)
-{
-	QRegularExpression rx = exp;
-	if (options & QTextDocument::FindCaseSensitively)
-		rx.setPatternOptions(rx.patternOptions() & ~QRegularExpression::CaseInsensitiveOption);
-	else
-		rx.setPatternOptions(rx.patternOptions() | QRegularExpression::CaseInsensitiveOption);
-
-	return rx;
-}
-
 // Counts on from 'from' as a forward find() steps: past each accepted match, one position past each rejected one.
 // Searches in chunks, checking the deadline between them. Returns the offset counting stopped at: haystack.size() when done.
 template <typename Haystack, typename Needle, typename Accept, typename OnMatch>
@@ -1488,8 +1468,9 @@ static qsizetype countRegexMatches(const QRegularExpression& rx, const QString& 
 		if (accept(match.capturedStart(), match.capturedLength()))
 			onMatch(match.capturedStart(), match.capturedLength());
 
-		// A global match started at the end of this one picks up where the iterator is
-		if (deadline.hasExpired())
+		// A global match started at the end of this one picks up where the iterator is.
+		// Never stops at 'from' itself: an empty match there is the one the call resumed at, and the next call would find it again.
+		if (match.capturedEnd() > from && deadline.hasExpired())
 			return match.capturedEnd();
 	}
 
@@ -1636,6 +1617,9 @@ FindResult CLightningFastViewerWidget::find(const QString& exp, QTextDocument::F
 	if (exp.isEmpty())
 		return FindResult::NotFound;
 
+	if (const std::optional<FindResult> result = findCountedMatch(exp, options, wrapAround))
+		return *result;
+
 	const bool backward = options & QTextDocument::FindBackward;
 	const bool wholeWords = options & QTextDocument::FindWholeWords;
 	const Qt::CaseSensitivity cs = (options & QTextDocument::FindCaseSensitively) ? Qt::CaseSensitive : Qt::CaseInsensitive;
@@ -1662,9 +1646,12 @@ FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QText
 	if (!exp.isValid() || exp.pattern().isEmpty())
 		return FindResult::NotFound;
 
+	const QRegularExpression rx = withCaseSensitivity(exp, options);
+	if (const std::optional<FindResult> result = findCountedMatch(rx, options, wrapAround))
+		return *result;
+
 	const bool backward = options & QTextDocument::FindBackward;
 	const bool wholeWords = options & QTextDocument::FindWholeWords;
-	const QRegularExpression rx = withCaseSensitivity(exp, options);
 	const QString& haystack = regexHaystack();
 
 	const auto searchFrom = [&](qsizetype from, qsizetype /*stopAt*/) { return acceptedRegexMatch(rx, haystack, from, backward, matchAcceptor(haystack, wholeWords)); };
@@ -1679,53 +1666,46 @@ FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QText
 MatchCount CLightningFastViewerWidget::countMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
 {
 	if (exp.isEmpty())
-		return MatchCount{ .complete = true };
+		return MatchCount{};
 
 	const bool wholeWords = options & QTextDocument::FindWholeWords;
 	const Qt::CaseSensitivity cs = (options & QTextDocument::FindCaseSensitively) ? Qt::CaseSensitive : Qt::CaseInsensitive;
 	MatchCounting& counting = matchCountingFor(exp, options);
 
 	const auto count = searchLiteral(exp, cs, [&](const auto& haystack, const auto& needle, Qt::CaseSensitivity sensitivity) {
-		return continueMatchCount(counting, haystack.size(), [&](qsizetype from, auto onMatch) {
+		return continueMatchCount(counting, [&](qsizetype from, auto onMatch) {
 			return countLiteralMatches(haystack, needle, from, sensitivity, matchAcceptor(haystack, wholeWords), onMatch, deadline);
 		});
 	});
+	if (count)
+		return *count;
 
-	return count.value_or(MatchCount{ .complete = true });
+	counting.countedUpTo = contentSize(); // 'exp' cannot occur in the content
+	return matchCountOf(counting);
 }
 
 MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
 {
 	if (!exp.isValid() || exp.pattern().isEmpty())
-		return MatchCount{ .complete = true };
+		return MatchCount{};
 
 	const bool wholeWords = options & QTextDocument::FindWholeWords;
 	const QRegularExpression rx = withCaseSensitivity(exp, options);
 	const QString& haystack = regexHaystack();
 
-	return continueMatchCount(matchCountingFor(rx, options), haystack.size(), [&](qsizetype from, auto onMatch) {
+	return continueMatchCount(matchCountingFor(rx, options), [&](qsizetype from, auto onMatch) {
 		return countRegexMatches(rx, haystack, from, matchAcceptor(haystack, wholeWords), onMatch, deadline);
 	});
 }
 
-MatchList CLightningFastViewerWidget::listMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
+std::shared_ptr<const std::vector<MatchRange>> CLightningFastViewerWidget::countedMatches() const
 {
-	return countedMatchList(countMatches(exp, options, deadline));
+	return _matchCounting ? _matchCounting->matches : nullptr;
 }
 
-MatchList CLightningFastViewerWidget::listMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
+void CLightningFastViewerWidget::setMaxStoredMatches(size_t maxMatches)
 {
-	return countedMatchList(countMatches(exp, options, deadline));
-}
-
-MatchList CLightningFastViewerWidget::countedMatchList(const MatchCount& count) const
-{
-	if (count.total == 0) // Also for a pattern countMatches() rejects, which leaves _matchCounting to an earlier one
-		return MatchList{ .complete = count.complete };
-
-	assert_and_return_r(_matchCounting, {});
-	const std::vector<MatchRange>& matches = _matchCounting->matches;
-	return MatchList{ .matches = matches, .complete = count.complete && static_cast<int64_t>(matches.size()) == count.total };
+	_maxStoredMatches = maxMatches;
 }
 
 MatchDescription CLightningFastViewerWidget::describeMatch(MatchRange match, qsizetype contextLength) const
@@ -1763,13 +1743,17 @@ void CLightningFastViewerWidget::selectMatch(MatchRange match)
 	setCurrentMatch(match.start, match.length);
 }
 
-CLightningFastViewerWidget::MatchCounting& CLightningFastViewerWidget::matchCountingFor(std::variant<QString, QRegularExpression> pattern, QTextDocument::FindFlags options)
+MatchCounting& CLightningFastViewerWidget::matchCountingFor(MatchCounting::Pattern pattern, QTextDocument::FindFlags options)
 {
-	options.setFlag(QTextDocument::FindBackward, false);
-	if (!_matchCounting || _matchCounting->pattern != pattern || _matchCounting->options != options)
-		_matchCounting = MatchCounting{ .pattern = std::move(pattern), .options = options };
+	if (!_matchCounting || !_matchCounting->isFor(pattern, options))
+		_matchCounting.emplace(std::move(pattern), options, _maxStoredMatches);
 
 	return *_matchCounting;
+}
+
+qsizetype CLightningFastViewerWidget::contentSize() const
+{
+	return _mode == Mode::Hex ? _data.size() : _text.size();
 }
 
 void CLightningFastViewerWidget::setCountedMatchesHighlighted(bool highlighted)
@@ -1781,29 +1765,41 @@ void CLightningFastViewerWidget::setCountedMatchesHighlighted(bool highlighted)
 	viewport()->update();
 }
 
-static constexpr size_t maxStoredMatches = 1'000'000; // 16 MB
-
 template <typename ScanFrom>
-MatchCount CLightningFastViewerWidget::continueMatchCount(MatchCounting& counting, qsizetype haystackSize, ScanFrom scanFrom)
+MatchCount CLightningFastViewerWidget::continueMatchCount(MatchCounting& counting, ScanFrom scanFrom)
+{
+	const size_t storedBefore = counting.matches->size();
+	if (counting.countedUpTo < contentSize())
+		counting.countedUpTo = scanFrom(counting.countedUpTo, [&counting](qsizetype start, qsizetype length) { counting.add(start, length); });
+
+	if (_highlightCountedMatches && counting.matches->size() != storedBefore)
+		viewport()->update();
+
+	return matchCountOf(counting);
+}
+
+MatchCount CLightningFastViewerWidget::matchCountOf(const MatchCounting& counting) const
 {
 	const std::optional<MatchRange> current = currentMatch();
-	const qsizetype currentStart = current ? current->start : -1;
-	if (counting.countedUpTo < haystackSize && currentStart >= counting.countedUpTo)
-	{
-		counting.countedUpTo = scanFrom(counting.countedUpTo, [&counting](qsizetype start, qsizetype length) {
-			if (counting.matches.size() < maxStoredMatches)
-				counting.matches.push_back(MatchRange{ start, length });
-			++counting.total;
-		});
-	}
+	return counting.count(contentSize(), current ? std::optional<int64_t>{ current->start } : std::nullopt);
+}
 
-	MatchCount count{ .total = counting.total, .complete = counting.countedUpTo >= haystackSize };
-	const auto stored = std::lower_bound(counting.matches.cbegin(), counting.matches.cend(), currentStart,
-		[](const MatchRange& match, qsizetype start) { return match.start < start; });
-	if (stored != counting.matches.cend() && stored->start == currentStart)
-		count.number = stored - counting.matches.cbegin() + 1;
+std::optional<FindResult> CLightningFastViewerWidget::findCountedMatch(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags options, bool wrapAround)
+{
+	if (!_matchCounting || !_matchCounting->isFor(pattern, options))
+		return std::nullopt;
 
-	return count;
+	const bool backward = options & QTextDocument::FindBackward;
+	const qsizetype size = contentSize();
+	// A backward match may start at searchStartOffset(), and findStored() takes the position it must start before
+	const qsizetype from = searchStartOffset(backward, size) + (backward ? 1 : 0);
+	const auto found = _matchCounting->findStored(from, backward, wrapAround, size);
+	if (!found)
+		return std::nullopt;
+
+	if (found->first != FindResult::NotFound)
+		setCurrentMatch(found->second.start, found->second.length);
+	return found->first;
 }
 
 void CLightningFastViewerWidget::updateCursorShape(const QPoint& pos)

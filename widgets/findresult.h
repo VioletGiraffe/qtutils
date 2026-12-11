@@ -3,21 +3,22 @@
 #include "compiler/compiler_warnings_control.h"
 
 DISABLE_COMPILER_WARNINGS
+#include <QRegularExpression>
 #include <QString>
+#include <QTextDocument>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <utility>
+#include <variant>
 #include <vector>
 
 enum class FindResult { NotFound, Found, FoundAfterWrapAround };
-
-// Matches counted from the start of the content, as a forward search steps through them
-struct MatchCount
-{
-	int64_t number = 0; // 1-based place of the selected match; 0 when it is not among the counted ones
-	int64_t total = 0;
-	bool complete = false; // False when counting stopped at its deadline: 'total' is a lower bound
-};
 
 // Positions in the searched content: characters in text, bytes in binary data
 struct MatchRange
@@ -26,12 +27,58 @@ struct MatchRange
 	int64_t length = 0;
 };
 
-// Matches found so far, in the order a forward search steps through them
-struct MatchList
+// Matches counted from the start of the content, as a forward search steps through them
+struct MatchCount
 {
-	std::vector<MatchRange> matches;
-	bool complete = false; // False when the list stops short of the content's end, at a deadline or a size cap
+	int64_t number = 0; // 1-based place of the selected match; 0 when it is not among the stored ones
+	int64_t total = 0;
+	int64_t stored = 0; // Matches kept for highlighting and listing: 'total' up to the cap
+	int64_t scanned = 0; // Every match starting before this position is counted
+	int64_t contentSize = 0;
+
+	// Until then 'total' is a lower bound
+	[[nodiscard]] bool complete() const { return scanned >= contentSize; }
 };
+
+// 16 bytes each: 800 MB at the cap
+inline constexpr size_t maxStoredMatches = 50'000'000;
+
+// A count of one pattern's matches, the ones a forward find steps through from the start, kept so that a later call resumes it
+struct MatchCounting
+{
+	using Pattern = std::variant<QString, QRegularExpression>;
+
+	// FindBackward in 'findFlags' is dropped
+	MatchCounting(Pattern countedPattern, QTextDocument::FindFlags findFlags, size_t maxStoredCount = maxStoredMatches);
+
+	// FindBackward in 'otherFlags' is ignored
+	[[nodiscard]] bool isFor(const Pattern& otherPattern, QTextDocument::FindFlags otherFlags) const;
+	// Counts a match past the previous one, storing it while fewer than maxStored are
+	void add(int64_t start, int64_t length);
+	// The count so far, numbering the stored match that starts at selectedStart
+	[[nodiscard]] MatchCount count(int64_t contentSize, std::optional<int64_t> selectedStart) const;
+	// The stored match a find from 'from' stops at: forward, the first starting at or after it; backward, the last starting before it.
+	// nullopt unless the count reached contentSize and stored every match: the caller searches instead.
+	[[nodiscard]] std::optional<std::pair<FindResult, MatchRange>> findStored(int64_t from, bool backward, bool wrapAround, int64_t contentSize) const;
+
+	Pattern pattern;
+	QTextDocument::FindFlags flags; // Without FindBackward
+	std::shared_ptr<std::vector<MatchRange>> matches = std::make_shared<std::vector<MatchRange>>(); // Sorted and non-overlapping
+	size_t maxStored;
+	int64_t total = 0;
+	int64_t countedUpTo = 0; // Every match starting before this position is counted
+};
+
+// 'rx' with the case sensitivity FindCaseSensitively sets, as QTextDocument::find() applies it
+[[nodiscard]] QRegularExpression withCaseSensitivity(QRegularExpression rx, QTextDocument::FindFlags flags);
+
+// The matches overlapping [from, to). 'matches' must be sorted and non-overlapping, as a count stores them.
+[[nodiscard]] inline std::span<const MatchRange> matchesOverlapping(std::span<const MatchRange> matches, int64_t from, int64_t to)
+{
+	const auto first = std::partition_point(matches.begin(), matches.end(), [from](const MatchRange& match) { return match.start + match.length <= from; });
+	const auto last = std::partition_point(first, matches.end(), [to](const MatchRange& match) { return match.start < to; });
+	return { first, last };
+}
 
 // One match as a list of matches shows it
 struct MatchDescription

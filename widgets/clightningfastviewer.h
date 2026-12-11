@@ -14,8 +14,8 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
+#include <memory>
 #include <optional>
-#include <variant>
 #include <vector>
 
 class QMenu;
@@ -43,15 +43,17 @@ public:
 
 	// A match becomes the current match: highlighted apart from the selection, with the cursor at its start.
 	// NotFound leaves the view as it was. wrapAround: a miss continues from the far end.
+	// With a complete count of the pattern stored, steps through the counted matches only: an overlapping match is skipped backward too.
 	FindResult find(const QString& exp, QTextDocument::FindFlags options = {}, bool wrapAround = false);
 	FindResult find(const QRegularExpression& exp, QTextDocument::FindFlags options = {}, bool wrapAround = false);
 	// Counts the matches a forward find() steps through from the start, numbering the current one; ignores FindBackward.
-	// Stops at 'deadline'. A later call for the same pattern resumes only while the current match lies past the counted part.
+	// Stops at 'deadline'; a later call for the same pattern and options resumes where it stopped, until the content changes.
 	[[nodiscard]] MatchCount countMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline);
 	[[nodiscard]] MatchCount countMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline);
-	// The matches countMatches() has counted, after counting on until 'deadline' as it does; capped at a million
-	[[nodiscard]] MatchList listMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline);
-	[[nodiscard]] MatchList listMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline);
+	// The matches the last count stored, in order; null before any count
+	[[nodiscard]] std::shared_ptr<const std::vector<MatchRange>> countedMatches() const;
+	// Tests lower it from maxStoredMatches; a count started before the call keeps the previous cap
+	void setMaxStoredMatches(size_t maxMatches);
 	// The location is the line number in text mode and the offset in hex mode. A text mode excerpt stays within the match's line.
 	[[nodiscard]] MatchDescription describeMatch(MatchRange match, qsizetype contextLength) const;
 	// Makes 'match' the current match, as find() stopping at it does
@@ -170,26 +172,20 @@ private:
 	// _data with every byte case-folded, converted once and kept until the content changes
 	[[nodiscard]] const QByteArray& foldedData();
 
-	// Progress of counting one pattern's matches
-	struct MatchCounting
-	{
-		std::variant<QString, QRegularExpression> pattern;
-		QTextDocument::FindFlags options; // Without FindBackward
-		std::vector<MatchRange> matches = {}; // Sorted and non-overlapping, for numbering and highlighting; capped, while 'total' counts on
-		qsizetype total = 0;
-		qsizetype countedUpTo = 0; // Every match starting before this offset is counted
-	};
-
+	// Characters in text mode, bytes in hex mode
+	[[nodiscard]] qsizetype contentSize() const;
 	// search(haystack, needle, cs) run over what a literal search for 'exp' covers; empty where 'exp' cannot occur there
 	template <typename Search>
 	auto searchLiteral(const QString& exp, Qt::CaseSensitivity cs, Search search);
 	// Starts the count over unless it belongs to this pattern and these options
-	MatchCounting& matchCountingFor(std::variant<QString, QRegularExpression> pattern, QTextDocument::FindFlags options);
+	MatchCounting& matchCountingFor(MatchCounting::Pattern pattern, QTextDocument::FindFlags options);
 	// scanFrom(offset, onMatch) counts on until its deadline and returns the offset it stopped at
 	template <typename ScanFrom>
-	[[nodiscard]] MatchCount continueMatchCount(MatchCounting& counting, qsizetype haystackSize, ScanFrom scanFrom);
-	// The stored matches of the count countMatches() just returned
-	[[nodiscard]] MatchList countedMatchList(const MatchCount& count) const;
+	[[nodiscard]] MatchCount continueMatchCount(MatchCounting& counting, ScanFrom scanFrom);
+	// The count so far, numbering the current match
+	[[nodiscard]] MatchCount matchCountOf(const MatchCounting& counting) const;
+	// find() over the stored matches; nullopt unless a complete count of this pattern stored every match
+	std::optional<FindResult> findCountedMatch(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags options, bool wrapAround);
 
 	// Hex mode methods
 	void calculateHexLayout();
@@ -284,6 +280,7 @@ private:
 	Selection _selection;
 	std::optional<MatchCounting> _matchCounting; // Of the last pattern countMatches() was given, until the content changes
 	std::optional<MatchRange> _currentMatch; // The last find() result; currentMatch() drops it once the cursor moves off
+	size_t _maxStoredMatches = maxStoredMatches;
 	bool _highlightCountedMatches = false;
 	QPoint _dragPos;          // Last position of a drag in progress, in viewport coordinates
 	int _autoScrollTimer = 0; // startTimer id while a drag is past a viewport edge; 0 otherwise
