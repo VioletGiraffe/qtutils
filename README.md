@@ -118,6 +118,7 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 | Script | Purpose |
 |---|---|
 | `scripts/svg_to_icons.py` | Renders a square, full-bleed SVG into a Windows `.ico`, a macOS `.icns` or a 256 px Linux `.png`, chosen by the output's extension, each size rendered from the SVG, not scaled from another. The `.ico` has the sizes Windows draws an app icon at up to 64 px, and 256 for the larger ones, BMP below 256 and PNG at 256; the `.icns` places the SVG on Apple's icon grid. Needs Python with Pillow and `resvg-py`. |
+| `scripts/run_tests.bat`, `scripts/run_tests.sh` | Build `tests/tests.pro`, the library with its dependencies and `qtutils_test`, then run the tests; CI runs them. The Qt kit comes from `QT_ROOT_DIR` or a git-ignored `scripts/local-env.ps1` / `local-env.sh`. |
 
 ## Building
 

@@ -1,0 +1,81 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  test:
+    name: Build & run tests on ${{ matrix.os }}, ${{ matrix.config }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # Debug keeps the asserts
+        config: [release, debug]
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    # tests/tests.pro expects the dependencies beside this repository
+    - name: Checkout dependencies
+      shell: bash
+      run: |
+        for repository in cpputils cpp-template-utils; do
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/VioletGiraffe/$repository ../$repository
+        done
+
+    # The action's default arch per runner: linux_gcc_64, clang_64
+    - name: Mac and Linux - install Qt
+      if: "!startsWith(matrix.os, 'windows')"
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: '6.12.1'
+        target: desktop
+        # qtsvg: theme/ctintedsvgiconengine.cpp includes its headers
+        archives: 'qtbase icu qtsvg'
+        cache: 'true'
+
+    # The trimmed kit released by VioletGiraffe/qt-for-win
+    - name: Windows - install Qt
+      if: startsWith(matrix.os, 'windows')
+      shell: pwsh
+      run: |
+        $archive = Join-Path $env:RUNNER_TEMP 'qt.7z'
+        Invoke-WebRequest 'https://github.com/VioletGiraffe/qt-for-win/releases/download/6.12.1/qt-6.12.1-msvc2022_64.7z' -OutFile $archive
+        7z x $archive "-o$env:RUNNER_TEMP\Qt" | Out-Null
+        if ($LASTEXITCODE) { throw "7z failed with exit code $LASTEXITCODE" }
+        "QT_ROOT_DIR=$env:RUNNER_TEMP\Qt" >> $env:GITHUB_ENV
+        "$env:RUNNER_TEMP\Qt\bin" >> $env:GITHUB_PATH
+
+    - name: Setup MSVC Developer Command Prompt
+      if: startsWith(matrix.os, 'windows')
+      uses: ilammy/msvc-dev-cmd@v1
+
+    - name: Linux - install build dependencies
+      if: startsWith(matrix.os, 'ubuntu')
+      run: |
+        ./.github/apt_install.sh gcc-14 g++-14 libglu1-mesa-dev libx11-xcb-dev
+        sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 50
+        sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 50
+        g++ --version
+
+    - name: Building tests - Windows
+      if: startsWith(matrix.os, 'windows')
+      shell: cmd
+      run: scripts\run_tests.bat -Configuration ${{ matrix.config }} -BuildOnly
+
+    - name: Running tests - Windows
+      if: startsWith(matrix.os, 'windows')
+      timeout-minutes: 10
+      shell: cmd
+      run: scripts\run_tests.bat -Configuration ${{ matrix.config }} -NoBuild
+
+    - name: Building tests - Mac and Linux
+      if: "!startsWith(matrix.os, 'windows')"
+      run: ./scripts/run_tests.sh ${{ matrix.config }} build
+
+    - name: Running tests - Mac and Linux
+      if: "!startsWith(matrix.os, 'windows')"
+      timeout-minutes: 10
+      run: ./scripts/run_tests.sh ${{ matrix.config }} nobuild

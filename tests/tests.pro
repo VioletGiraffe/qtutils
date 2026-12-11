@@ -1,42 +1,13 @@
-TEMPLATE = app
-CONFIG += console
-TARGET = qtutils_test
+# The tests with every library they link, for a standalone build. The dependencies are checked out beside qtutils.
+# A host repository's test project builds tests/qtutils_test directly: it builds these libraries itself.
 
-QT = core gui widgets
+TEMPLATE = subdirs
 
-# Built by the host's test project: the dependencies are checked out beside qtutils
-include(../../global.pri)
+SUBDIRS = qtutils_test qtutils cpputils catch2-runner
 
-# global.pri's LTO removed: only tests with benchmarks use LTO
-# MSVC keeps /GL and /LTCG: linking the /GL-built qtutils and cpputils forces LTCG
-QMAKE_CFLAGS   -= -flto=auto -ffat-lto-objects -flto=thin
-QMAKE_CXXFLAGS -= -flto=auto -ffat-lto-objects -flto=thin
-QMAKE_LFLAGS   -= -flto=auto -flto=thin
+qtutils.file = ../qtutils.pro
+cpputils.subdir = ../../cpputils
+catch2-runner.subdir = ../../cpp-template-utils/3rdparty/catch2
 
-Release:OUTPUT_DIR=release
-Debug:OUTPUT_DIR=debug
-
-DESTDIR  = ../../bin/$${OUTPUT_DIR}
-OBJECTS_DIR = ../../build/$${OUTPUT_DIR}/$${TARGET}
-MOC_DIR     = ../../build/$${OUTPUT_DIR}/$${TARGET}
-UI_DIR      = ../../build/$${OUTPUT_DIR}/$${TARGET}
-RCC_DIR     = ../../build/$${OUTPUT_DIR}/$${TARGET}
-
-INCLUDEPATH += \
-	.. \
-	../../cpputils \
-	../../cpp-template-utils
-
-LIBS += -L$${DESTDIR} -lqtutils -lcpputils
-include(../../cpputils/dependencies.pri)
-include(../../cpp-template-utils/3rdparty/catch2/catch2.pri)
-
-mac*|linux*|freebsd{
-	PRE_TARGETDEPS += $${DESTDIR}/libqtutils.a $${DESTDIR}/libcpputils.a
-}
-
-SOURCES += \
-	main.cpp \
-	findmatchespopup_test.cpp \
-	lightningfastviewersearch_test.cpp \
-	texteditsearch_test.cpp
+qtutils.depends = cpputils
+qtutils_test.depends = qtutils cpputils catch2-runner

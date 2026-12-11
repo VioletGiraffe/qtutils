@@ -15,3 +15,4 @@
 *.opensdf 
 Makefile
 .qmake.stash
+scripts/local-env.*
