@@ -840,35 +840,66 @@ QString CImageViewerWidget::magnificationString() const
 void CImageViewerWidget::paintInfoStrip(QPainter& painter) const
 {
 	const QFontMetrics fm = painter.fontMetrics();
+	const QFont& font = painter.font();
 	const int padding = fm.height() / 2;
-	const QRect strip{ 0, height() - fm.height() - padding, width(), fm.height() + padding };
-	const QRect textRect = strip.adjusted(padding, 0, -padding, 0);
+	const int textLeft = padding, textRight = width() - padding;
+	// Centered on the strip: the caption stays put as the magnification text changes width.
+	const int center = width() / 2;
 
+	const auto textWidth = [&font](const QString& text) { return text.isEmpty() ? 0 : roundedUpTextWidth(font, text); };
+	const QString info = imageInfoString();
+	const int infoWidth = textWidth(info);
+	const int captionHalfWidth = (textWidth(_infoStripCaption) + 1) / 2;
+
+	// Whether the info, the caption and rightText fit uncut in one row
+	const auto fitsMainRow = [&](const QString& rightText) {
+		const int rightWidth = textWidth(rightText);
+		if (captionHalfWidth == 0)
+			return infoWidth + rightWidth + (infoWidth > 0 && rightWidth > 0 ? padding : 0) <= textRight - textLeft;
+		return (infoWidth > 0 ? infoWidth + padding : 0) <= center - captionHalfWidth - textLeft
+			&& (rightWidth > 0 ? rightWidth + padding : 0) <= textRight - center - captionHalfWidth;
+	};
+
+	// What does not fit moves to a second row: the hint first, then the magnification with it
+	const QString magnification = magnificationString();
+	const QString magnificationAndHint = _infoStripHint.isEmpty() ? magnification : magnification + " ● " + _infoStripHint;
+	QString mainRowRight = magnificationAndHint, overflowRow;
+	if (!fitsMainRow(magnificationAndHint))
+	{
+		const bool magnificationFits = !_infoStripHint.isEmpty() && fitsMainRow(magnification);
+		mainRowRight = magnificationFits ? magnification : QString{};
+		overflowRow = magnificationFits ? _infoStripHint : magnificationAndHint;
+	}
+
+	const int rowHeight = fm.height();
+	const int rowCount = overflowRow.isEmpty() ? 1 : 2;
+	const QRect strip{ 0, height() - rowCount * rowHeight - padding, width(), rowCount * rowHeight + padding };
 	painter.fillRect(strip, QColor(0, 0, 0, 140));
 	// Light on a dark scrim whatever the palette: what shows through is image content, not the window.
 	painter.setPen(QColor(0xe8, 0xe8, 0xe8));
 
-	QString magnification = magnificationString();
-	if (!_infoStripHint.isEmpty())
-		magnification += " • " + _infoStripHint;
+	// The main row stays at the bottom edge; the overflow row goes above it
+	const QRect mainRow{ textLeft, strip.y() + padding / 2 + (rowCount - 1) * rowHeight, textRight - textLeft, rowHeight };
+	if (!overflowRow.isEmpty())
+		painter.drawText(mainRow.translated(0, -rowHeight), Qt::AlignVCenter | Qt::AlignRight, fm.elidedText(overflowRow, Qt::ElideRight, mainRow.width()));
 
-	painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignRight, magnification);
-
-	int infoRight = textRect.x() + textRect.width() - fm.horizontalAdvance(magnification) - padding;
-
-	// Centered on the strip: it stays put as the magnification text changes width.
-	const int center = strip.center().x();
-	const int captionHalfWidth = std::min((roundedUpTextWidth(painter.font(), _infoStripCaption) + 1) / 2, infoRight - center);
-	if (captionHalfWidth > 0)
+	int infoRight = textRight;
+	if (!mainRowRight.isEmpty())
 	{
-		const QRect captionRect{ center - captionHalfWidth, textRect.y(), 2 * captionHalfWidth, textRect.height() };
+		painter.drawText(mainRow, Qt::AlignVCenter | Qt::AlignRight, mainRowRight);
+		infoRight -= textWidth(mainRowRight) + padding;
+	}
+
+	const int shownCaptionHalfWidth = std::min(captionHalfWidth, infoRight - center);
+	if (shownCaptionHalfWidth > 0)
+	{
+		const QRect captionRect{ center - shownCaptionHalfWidth, mainRow.y(), 2 * shownCaptionHalfWidth, mainRow.height() };
 		painter.drawText(captionRect, Qt::AlignCenter, fm.elidedText(_infoStripCaption, Qt::ElideRight, captionRect.width()));
 		infoRight = captionRect.x() - padding;
 	}
 
-	const int infoWidth = infoRight - textRect.x();
-	if (infoWidth > 0)
-		painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, fm.elidedText(imageInfoString(), Qt::ElideRight, infoWidth));
+	if (infoRight > textLeft)
+		painter.drawText(mainRow, Qt::AlignVCenter | Qt::AlignLeft, fm.elidedText(info, Qt::ElideRight, infoRight - textLeft));
 }
 
 QRect CImageViewerWidget::pendingProgressBarRect() const

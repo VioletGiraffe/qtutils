@@ -126,6 +126,7 @@ public:
 
 	// The strip along the bottom, showing imageInfoString() and the current magnification, plus the navigator
 	// shown while the view can pan. Visible by default.
+	// The strip grows to two rows when its text does not fit in one: the hint moves to the upper row first, then the magnification.
 	void setOverlayVisible(bool visible);
 	[[nodiscard]] bool isOverlayVisible() const noexcept { return _overlayVisible; }
 	// Appended to the strip. The widget binds no shortcut, so naming the key that hides it is the caller's to do.
