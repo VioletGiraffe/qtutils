@@ -41,8 +41,8 @@ CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 		return action;
 	};
 	_findAction = createAction(tr("Find"), keys.find, [this] { activate(); });
-	_findNextAction = createAction(tr("Find next"), keys.findNext, [this] { findMatch(false); });
-	_findPreviousAction = createAction(tr("Find previous"), keys.findPrevious, [this] { findMatch(true); });
+	_findNextAction = createAction(tr("Find Next"), keys.findNext, [this] { findMatch(false); });
+	_findPreviousAction = createAction(tr("Find Previous"), keys.findPrevious, [this] { findMatch(true); });
 
 	auto* layout = new QHBoxLayout(this);
 	layout->setContentsMargins(8, 4, 8, 4);
@@ -67,13 +67,14 @@ CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 		return button;
 	};
 
-	const auto addFindButton = [&](const QString& glyph, QAction* action) {
+	// Tooltips are in sentence case, the actions' menu texts in title case
+	const auto addFindButton = [&](const QString& glyph, const QString& toolTip, QAction* action) {
 		const QString key = action->shortcut().toString(QKeySequence::NativeText);
-		auto* button = addToolButton(glyph, key.isEmpty() ? action->text() : tr("%1 (%2)").arg(action->text(), key));
+		auto* button = addToolButton(glyph, key.isEmpty() ? toolTip : tr("%1 (%2)").arg(toolTip, key));
 		connect(button, &QToolButton::clicked, action, &QAction::trigger);
 	};
-	addFindButton(QStringLiteral("˄"), _findPreviousAction);
-	addFindButton(QStringLiteral("˅"), _findNextAction);
+	addFindButton(QStringLiteral("˄"), tr("Find previous"), _findPreviousAction);
+	addFindButton(QStringLiteral("˅"), tr("Find next"), _findNextAction);
 
 	_countLabel = new QLabel;
 	layout->addWidget(_countLabel);

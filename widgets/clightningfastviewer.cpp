@@ -393,14 +393,14 @@ QMenu* CLightningFastViewerWidget::createStandardContextMenu()
 	// Both columns show the same bytes, so either rendering is worth offering whichever one the selection was made in
 	if (_mode == Mode::Hex)
 	{
-		addCopyAction(tr("Copy as hex"), Region::Hex);
-		addCopyAction(tr("Copy as text"), Region::Ascii);
+		addCopyAction(tr("Copy as Hex"), Region::Hex);
+		addCopyAction(tr("Copy as Text"), Region::Ascii);
 	}
 	else
 		addCopyAction(tr("Copy"), Region::Ascii);
 
 	menu->addSeparator();
-	menu->addAction(tr("Select all"), this, [this] { selectAll(); });
+	menu->addAction(tr("Select All"), this, [this] { selectAll(); });
 	return menu;
 }
 
