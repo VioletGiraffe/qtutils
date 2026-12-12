@@ -299,7 +299,7 @@ void CFindBar::showCountProgress(const MatchCount& count)
 		return;
 
 	const int64_t percent = count.contentSize > 0 ? count.scanned * 100 / count.contentSize : 0;
-	const QString message = tr("Counting matches: %1% · %2 found · Esc to stop").arg(percent).arg(QLocale{}.toString(static_cast<qlonglong>(count.total)));
+	const QString message = tr("Counting matches: %1% ● %2 found ● Esc to stop").arg(percent).arg(QLocale{}.toString(static_cast<qlonglong>(count.total)));
 	progressNotice->showMessage(message, contentArea(), CFadingNotice::Duration::UntilHidden);
 	_countProgressShown = true;
 }
