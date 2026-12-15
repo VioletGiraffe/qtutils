@@ -3,7 +3,6 @@
 
 #if defined _WIN32 || defined __APPLE__
 #include <filesystem>
-#include <optional>
 #else
 #include "qtcore_helpers/xdgkeyfile.hpp"
 #include "system/shellwords.hpp"
@@ -42,13 +41,13 @@ RESTORE_COMPILER_WARNINGS
 #endif
 
 #if defined _WIN32 || defined __APPLE__
-QImage systemThumbnail(const QString& path, const int requestedSize, const ThumbnailSource source, const std::atomic_bool* /*cancelled*/)
+std::expected<QImage, QString> systemThumbnail(const QString& path, const int requestedSize, const ThumbnailSource source, const std::atomic_bool* /*cancelled*/)
 {
-	assert_and_return_r(requestedSize > 0, {});
+	assert_and_return_r(requestedSize > 0, std::unexpected{ QStringLiteral("requested size not positive") });
 
-	const std::optional<SystemThumbnail> thumbnail = systemThumbnail(std::filesystem::path{ path.toStdU16String() }.make_preferred(), static_cast<uint32_t>(requestedSize), source);
+	const std::expected<SystemThumbnail, std::string> thumbnail = systemThumbnail(std::filesystem::path{ path.toStdU16String() }.make_preferred(), static_cast<uint32_t>(requestedSize), source);
 	if (!thumbnail)
-		return {};
+		return std::unexpected{ QString::fromStdString(thumbnail.error()) };
 
 	// Copied: an image made over the pixels does not own them
 	return QImage{ reinterpret_cast<const uchar*>(thumbnail->pixels.data()), static_cast<int>(thumbnail->width), static_cast<int>(thumbnail->height), QImage::Format_ARGB32_Premultiplied }.copy();
@@ -243,21 +242,35 @@ struct Thumbnailer
 	return expanded;
 }
 
-enum class ThumbnailerFailure {
-	FailedOnFile, // Exited with an error, crashed, or made no readable image
-	NotRunToTheEnd, // Not started, timed out or cancelled
+struct ThumbnailerFailure
+{
+	enum class Kind {
+		FailedOnFile, // Exited with an error, crashed, or made no readable image
+		NotRunToTheEnd, // Not started, timed out or cancelled
+	};
+
+	Kind kind;
+	QString reason;
 };
+
+[[nodiscard]] std::unexpected<ThumbnailerFailure> notRunToTheEnd(QString reason)
+{
+	return std::unexpected{ ThumbnailerFailure{ ThumbnailerFailure::Kind::NotRunToTheEnd, std::move(reason) } };
+}
+
+[[nodiscard]] std::unexpected<ThumbnailerFailure> failedOnFile(QString reason)
+{
+	return std::unexpected{ ThumbnailerFailure{ ThumbnailerFailure::Kind::FailedOnFile, std::move(reason) } };
+}
 
 [[nodiscard]] std::expected<QImage, ThumbnailerFailure> runThumbnailer(const Thumbnailer& thumbnailer, const QString& inputPath, const int size, const std::atomic_bool* cancelled)
 {
-	const auto notRunToTheEnd = std::unexpected{ ThumbnailerFailure::NotRunToTheEnd };
-
 	// A sandboxed thumbnailer gets the path a symlink leads to: bubblewrap refuses a symlink as a mount point, and the symlink
 	// itself can be in a folder the sandbox hides, such as /tmp
 	const QString bubblewrap = usableBubblewrap();
 	const QString thumbnailerInput = bubblewrap.isEmpty() ? inputPath : QFileInfo{ inputPath }.canonicalFilePath();
 	if (thumbnailerInput.isEmpty())
-		return notRunToTheEnd;
+		return notRunToTheEnd(QStringLiteral("the file's canonical path is unknown"));
 
 	// The output has GNOME's name in /tmp: Ubuntu's AppArmor profile lets evince-thumbnailer write nowhere else
 	//   sandboxed - sandboxTmp is the sandbox's /tmp
@@ -269,7 +282,7 @@ enum class ThumbnailerFailure {
 	{
 		sandboxTmp.emplace();
 		if (!sandboxTmp->isValid())
-			return notRunToTheEnd;
+			return notRunToTheEnd(QStringLiteral("no temporary folder for the sandbox"));
 
 		outputPath = sandboxTmp->filePath(QStringLiteral("gnome-desktop-thumbnailer.png"));
 		thumbnailerOutputPath = QStringLiteral("/tmp/gnome-desktop-thumbnailer.png");
@@ -277,7 +290,7 @@ enum class ThumbnailerFailure {
 	else
 	{
 		if (!outputFile.open())
-			return notRunToTheEnd;
+			return notRunToTheEnd(QStringLiteral("no temporary file for the thumbnailer's output"));
 
 		outputFile.close();
 		outputPath = thumbnailerOutputPath = outputFile.fileName();
@@ -301,29 +314,34 @@ enum class ThumbnailerFailure {
 	// Killed as a process group: a thumbnailer that is a script has children of its own
 	process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
 	process.start(program, arguments);
+	const QString& thumbnailerName = thumbnailer.commandLine.front();
 	if (!process.waitForStarted())
-		return notRunToTheEnd;
+		return notRunToTheEnd(QStringLiteral("the thumbnailer %1 did not start: %2").arg(thumbnailerName, process.errorString()));
 
 	QElapsedTimer running;
 	running.start();
 	while (!process.waitForFinished(100) && process.state() != QProcess::NotRunning)
 	{
-		if ((cancelled && cancelled->load()) || running.hasExpired(thumbnailerTimeoutMs))
+		const bool wasCancelled = cancelled && cancelled->load();
+		if (wasCancelled || running.hasExpired(thumbnailerTimeoutMs))
 		{
 			// A pid of 0 would make kill() hit this process's own group
 			if (const qint64 pid = process.processId(); pid > 0)
 				::kill(-static_cast<pid_t>(pid), SIGKILL);
 			process.waitForFinished();
-			return notRunToTheEnd;
+			return notRunToTheEnd(wasCancelled ? QStringLiteral("cancelled")
+				: QStringLiteral("the thumbnailer %1 timed out after %2 s").arg(thumbnailerName, QString::number(thumbnailerTimeoutMs / 1000)));
 		}
 	}
 
-	if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-		return std::unexpected{ ThumbnailerFailure::FailedOnFile };
+	if (process.exitStatus() != QProcess::NormalExit)
+		return failedOnFile(QStringLiteral("the thumbnailer %1 crashed").arg(thumbnailerName));
+	if (process.exitCode() != 0)
+		return failedOnFile(QStringLiteral("the thumbnailer %1 exited with code %2").arg(thumbnailerName, QString::number(process.exitCode())));
 
 	QImage image{ outputPath };
 	if (image.isNull())
-		return std::unexpected{ ThumbnailerFailure::FailedOnFile };
+		return failedOnFile(QStringLiteral("the thumbnailer %1 made no readable image").arg(thumbnailerName));
 
 	return image;
 }
@@ -352,14 +370,14 @@ void storeInCache(QImage thumbnail, const QString& thumbnailsFolder, const QStri
 
 }
 
-QImage systemThumbnail(const QString& path, const int requestedSize, const ThumbnailSource source, const std::atomic_bool* cancelled)
+std::expected<QImage, QString> systemThumbnail(const QString& path, const int requestedSize, const ThumbnailSource source, const std::atomic_bool* cancelled)
 {
-	assert_and_return_r(requestedSize > 0, {});
+	assert_and_return_r(requestedSize > 0, std::unexpected{ QStringLiteral("requested size not positive") });
 
 	const QFileInfo file{ path };
 	const QDateTime modified = file.lastModified();
-	if (!modified.isValid()) // No such file
-		return {};
+	if (!modified.isValid())
+		return std::unexpected{ QStringLiteral("no such file") };
 
 	const QString thumbnailsFolder = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + QStringLiteral("/thumbnails");
 	const QString absolutePath = file.absoluteFilePath();
@@ -375,30 +393,34 @@ QImage systemThumbnail(const QString& path, const int requestedSize, const Thumb
 			return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 	}
 
+	if (source == ThumbnailSource::CacheOnly)
+		return std::unexpected{ QStringLiteral("not in the thumbnail cache") };
 	// The standard has no thumbnails made of the cache's own files
-	if (source == ThumbnailSource::CacheOnly || absolutePath.startsWith(thumbnailsFolder + '/') || (cancelled && cancelled->load()))
-		return {};
+	if (absolutePath.startsWith(thumbnailsFolder + '/'))
+		return std::unexpected{ QStringLiteral("a file in the thumbnail cache has no thumbnail") };
+	if (cancelled && cancelled->load())
+		return std::unexpected{ QStringLiteral("cancelled") };
 
 	if (!currentCachedImage(thumbnailsFolder + '/' + failFolder + '/' + fileName, modified).isNull())
-		return {};
+		return std::unexpected{ QStringLiteral("a thumbnailer failure is recorded for this file") };
 
 	const std::optional<Thumbnailer> thumbnailer = thumbnailerFor(absolutePath);
 	if (!thumbnailer)
-		return {};
+		return std::unexpected{ QStringLiteral("no thumbnailer for %1").arg(QMimeDatabase{}.mimeTypeForFile(absolutePath).name()) };
 
 	const CacheFolder& folder = *std::ranges::find_if(cacheFolders, [smallestSize](const CacheFolder& f) { return f.size >= smallestSize; });
 	std::expected<QImage, ThumbnailerFailure> made = runThumbnailer(*thumbnailer, absolutePath, folder.size, cancelled);
 	if (!made)
 	{
 		// The standard records no failure for a file the program cannot read
-		if (made.error() == ThumbnailerFailure::FailedOnFile && source == ThumbnailSource::CacheOrExtract && file.isReadable())
+		if (made.error().kind == ThumbnailerFailure::Kind::FailedOnFile && source == ThumbnailSource::CacheOrExtract && file.isReadable())
 		{
 			// The standard's empty PNG: Qt writes no image without pixels
 			QImage failureRecord{ 1, 1, QImage::Format_ARGB32 };
 			failureRecord.fill(Qt::transparent);
 			storeInCache(std::move(failureRecord), thumbnailsFolder, failFolder, fileName, uri, modified);
 		}
-		return {};
+		return std::unexpected{ std::move(made.error().reason) };
 	}
 
 	QImage& image = *made;
