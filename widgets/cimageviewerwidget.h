@@ -1,6 +1,7 @@
 #pragma once
 
 #include "compiler/compiler_warnings_control.h"
+#include "utils/imagescaling.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QBasicTimer>
@@ -27,11 +28,6 @@ class QPainter;
 class CImageViewerWidget final : public QWidget
 {
 public:
-	// Scales srcRect of source into dest, which arrives at the exact target size and the source's format, premultiplied
-	// if that has straight alpha. An empty srcRect means the whole source. An implementation may replace dest, so its
-	// format is not guaranteed on return. Qt::FastTransformation requests nearest neighbor, used once source pixels are large on screen.
-	using ImageScaleFunction = std::function<void (QImage& dest, const QImage& source, const QRect& srcRect, Qt::TransformationMode mode)>;
-
 	// An image already turned upright; format names the file type in the info strip.
 	struct DecodedFile
 	{
@@ -76,7 +72,10 @@ public:
 	explicit CImageViewerWidget(QWidget* parent = nullptr);
 
 public:
-	// Without one, every scale goes through QImage::scaled.
+	// dest arrives in the source's format, premultiplied if that has straight alpha. Without a scaler, every scale goes through scaleWithQt().
+	// The widget requests:
+	//   NearestNeighbor or Auto - for the view, as displayScaleFilter() picks
+	//   Area - for imageIcon() and the navigator
 	void setImageScaler(ImageScaleFunction scaler) noexcept;
 	// Without one, images are shown unconverted. sourceImage() keeps the original colors either way.
 	// The profile comes from a DecodedFile, or from the QImage's color space: for files the widget reads and for displayFrame().
@@ -190,7 +189,7 @@ private:
 	// No-op until the first image is displayed.
 	void refitOrKeepViewCenter(const QSizeF& previousViewportDeviceSize) noexcept;
 	void invalidateDisplayImageCache(Presentation presentation);                   // repaints, so paintEvent must never call it
-	void scaleSource(QImage& dest, const QRect& srcRect, const QSize& targetPx, Qt::TransformationMode mode) const; // an empty srcRect is the whole source
+	void scaleSource(QImage& dest, const QRect& srcRect, const QSize& targetPx, ScaleFilter filter) const; // an empty srcRect is the whole source
 
 	[[nodiscard]] QString magnificationString() const;                             // on-screen size of the visible crop, and _scale as a percentage
 	void paintInfoStrip(QPainter& painter) const;
@@ -228,7 +227,7 @@ private:
 	};
 
 private:
-	ImageScaleFunction _imageScaler;
+	ImageScaleFunction _imageScaler = scaleWithQt;
 	DisplayColorConverter _displayColorConverter;
 	QString _infoStripHint;
 	QString _infoStripCaption;

@@ -32,7 +32,6 @@ RESTORE_COMPILER_WARNINGS
 
 static constexpr qreal kMaxScale = 40.0; // device px per image px; the maximum magnification.
 static constexpr qreal kMinScaledImageSize = 6.0; // logical px; the longer side of the image at the most zoomed-out scale.
-static constexpr qreal kNearestNeighborMinScale = 3.0; // logical px per source px; from here up the source pixels show plainly, so the view scales nearest neighbor.
 // A small preview's rounding stays below it; a camera's preview cropped to another aspect ratio is far above it.
 static constexpr qreal kPreviewAspectTolerance = 0.02;
 
@@ -122,17 +121,14 @@ namespace
 	}
 
 	// Reallocates dest only when its size or format differs from the target
-	inline void scaleForDisplay(const CImageViewerWidget::ImageScaleFunction& scaler, const CImageViewerWidget::DisplayColorConverter& colorConverter,
-		const QByteArray& iccProfile, QImage& dest, const QImage& source, const QRect& srcRect, const QSize& targetPx, Qt::TransformationMode mode)
+	inline void scaleForDisplay(const ImageScaleFunction& scaler, const CImageViewerWidget::DisplayColorConverter& colorConverter,
+		const QByteArray& iccProfile, QImage& dest, const QImage& source, const QRect& srcRect, const QSize& targetPx, ScaleFilter filter)
 	{
 		const QImage::Format destFormat = premultipliedFormat(source.format());
 		if (dest.size() != targetPx || dest.format() != destFormat)
 			dest = QImage(targetPx, destFormat);
 
-		if (scaler)
-			scaler(dest, source, srcRect, mode);
-		else
-			dest = (srcRect.isEmpty() ? source : source.copy(srcRect)).scaled(targetPx, Qt::IgnoreAspectRatio, mode);
+		scaler(dest, source, srcRect, filter);
 
 		if (colorConverter && !iccProfile.isEmpty())
 			colorConverter(dest, iccProfile);
@@ -149,7 +145,7 @@ CImageViewerWidget::CImageViewerWidget(QWidget* parent)
 
 void CImageViewerWidget::setImageScaler(ImageScaleFunction scaler) noexcept
 {
-	_imageScaler = std::move(scaler);
+	_imageScaler = scaler ? std::move(scaler) : ImageScaleFunction{ scaleWithQt };
 }
 
 void CImageViewerWidget::setDisplayColorConverter(DisplayColorConverter converter)
@@ -435,7 +431,7 @@ QIcon CImageViewerWidget::imageIcon() const
 	// Copied intentionally: probably not necessary, but the lambda is stored in the icon engine and might outlive this widget
 	const auto resizeImage = [scaler = _imageScaler, colorConverter = _displayColorConverter, iccProfile = _sourceIccProfile](const QImage& src, const QSize& targetSize) -> QImage {
 		QImage dst;
-		scaleForDisplay(scaler, colorConverter, iccProfile, dst, src, QRect{}, targetSize, Qt::SmoothTransformation);
+		scaleForDisplay(scaler, colorConverter, iccProfile, dst, src, QRect{}, targetSize, ScaleFilter::Area);
 		return dst;
 	};
 
@@ -584,9 +580,9 @@ void CImageViewerWidget::invalidateDisplayImageCache(Presentation presentation)
 		update();
 }
 
-void CImageViewerWidget::scaleSource(QImage& dest, const QRect& srcRect, const QSize& targetPx, Qt::TransformationMode mode) const
+void CImageViewerWidget::scaleSource(QImage& dest, const QRect& srcRect, const QSize& targetPx, ScaleFilter filter) const
 {
-	scaleForDisplay(_imageScaler, _displayColorConverter, _sourceIccProfile, dest, _sourceImage, srcRect, targetPx, mode);
+	scaleForDisplay(_imageScaler, _displayColorConverter, _sourceIccProfile, dest, _sourceImage, srcRect, targetPx, filter);
 }
 
 void CImageViewerWidget::fitToWindow() noexcept
@@ -806,13 +802,13 @@ void CImageViewerWidget::paintEvent(QPaintEvent*)
 	};
 
 	const qreal dpr = devicePixelRatioF();
-	const Qt::TransformationMode mode = std::min(scale.width(), scale.height()) / dpr >= kNearestNeighborMinScale ? Qt::FastTransformation : Qt::SmoothTransformation;
-	// The mode is keyed: it depends on the device pixel ratio, which neither the crop nor the buffer size reflects.
-	const size_t newCacheKey = qHashMulti(4 /* true random seed, chosen by a fair dice throw */, sourceRect, bufferPx, mode);
+	const ScaleFilter filter = displayScaleFilter(sourceRect.size(), bufferPx, dpr);
+	// The filter is keyed: it depends on the device pixel ratio, which neither the crop nor the buffer size reflects.
+	const size_t newCacheKey = qHashMulti(4 /* true random seed, chosen by a fair dice throw */, sourceRect, bufferPx, filter);
 	if (newCacheKey != _cacheKey)
 	{
 		_cacheKey = newCacheKey;
-		scaleSource(_displayImage, sourceRect, bufferPx, mode);
+		scaleSource(_displayImage, sourceRect, bufferPx, filter);
 	}
 
 	// Set after scaling: a scaler is free to replace the buffer.
@@ -998,7 +994,7 @@ void CImageViewerWidget::paintNavigator(QPainter& painter)
 	const qreal dpr = devicePixelRatioF();
 	const QSize thumbnailPx = (QSizeF{ navigator.size() } * dpr).toSize();
 	if (_navigatorThumbnail.size() != thumbnailPx)
-		scaleSource(_navigatorThumbnail, QRect{}, thumbnailPx, Qt::SmoothTransformation);
+		scaleSource(_navigatorThumbnail, QRect{}, thumbnailPx, ScaleFilter::Area);
 
 	_navigatorThumbnail.setDevicePixelRatio(dpr);
 
