@@ -224,7 +224,7 @@ void CUiInspector::setupUi()
 
 	QMenuBar* mainMenu = menuBar();
 	mainMenu->addAction(tr("&Refresh"), this, &CUiInspector::inspect);
-	_ui->_actShowHiddenItems = mainMenu->addAction(tr("&Show hidden items"), this, &CUiInspector::inspect);
+	_ui->_actShowHiddenItems = mainMenu->addAction(tr("&Show Hidden Items"), this, &CUiInspector::inspect);
 	_ui->_actShowHiddenItems->setCheckable(true);
 	_ui->_actShowHiddenItems->setChecked(true);
 
@@ -322,8 +322,8 @@ void CUiInspector::showItemContextMenu(const QPoint& p)
 		return;
 
 	QMenu contextMenu(_ui->_tree);
-	auto* goToParent = contextMenu.addAction(tr("Go to parent"));
-	auto* highlight = contextMenu.addAction(tr("Highlight item"));
+	auto* goToParent = contextMenu.addAction(tr("Go to Parent"));
+	auto* highlight = contextMenu.addAction(tr("Highlight Item"));
 	if (const auto* selectedAction = contextMenu.exec(mapToGlobal(p)); selectedAction == goToParent)
 	{
 		auto* parent = item->parent();

@@ -78,7 +78,7 @@ public:
 	// Clears the status against the previous interface, then destroys it: call while the content behind it still exists. nullptr: nothing to search.
 	void setSearchInterface(std::unique_ptr<SearchInterface> searchInterface);
 
-	// Find, Find next and Find previous
+	// Find, Find Next and Find Previous
 	[[nodiscard]] QList<QAction*> findActions() const;
 
 	// Shows the bar and focuses the pattern field, its text selected
