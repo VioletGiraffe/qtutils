@@ -33,7 +33,7 @@ CAboutDialog::CAboutDialog(const QString& versionString, QWidget *parent, const 
 	QDialog(parent)
 {
 	const QString displayName = QApplication::applicationDisplayName();
-	setWindowTitle("About " + displayName);
+	setWindowTitle(tr("About %1").arg(displayName));
 
 	QLabel* programName = new QLabel(displayName, this);
 	programName->setAlignment(Qt::AlignCenter);
@@ -72,4 +72,23 @@ CAboutDialog::CAboutDialog(const QString& versionString, QWidget *parent, const 
 QVBoxLayout& CAboutDialog::customContentLayout()
 {
 	return *_customContentLayout;
+}
+
+void CAboutDialog::addAcknowledgements(std::span<const Acknowledgement> acknowledgements)
+{
+	QString text = tr("3rdparty acknowledgements:");
+	for (const Acknowledgement& item : acknowledgements)
+	{
+		text += QString{ "<br/>%1 - <a href=\"%2\">%3</a>" }.arg(item.what.toHtmlEscaped(), item.url.toHtmlEscaped(), item.project.toHtmlEscaped());
+		if (!item.license.isEmpty())
+			text += " (" % item.license.toHtmlEscaped() % ')';
+	}
+
+	QLabel* label = new QLabel(text, this);
+	label->setTextFormat(Qt::RichText);
+	label->setOpenExternalLinks(true);
+	label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+
+	_customContentLayout->addSpacing(20);
+	_customContentLayout->addWidget(label);
 }

@@ -8,7 +8,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 
 | Header | Facility |
 |---|---|
-| `appdialogs/caboutdialog.h` | About dialog populated from `QApplication` metadata, build date/time, Qt version, and optional application version/copyright values. `customContentLayout()` accepts application-specific widgets, placed between the version and copyright lines. |
+| `appdialogs/caboutdialog.h` | About dialog populated from `QApplication` metadata, build date/time, Qt version, and optional application version/copyright values. `customContentLayout()` accepts application-specific widgets, placed between the version and copyright lines; `addAcknowledgements()` adds a list of third-party components there, with links and licenses. |
 | `dialogs/csimpleprogressdialog.h` | Cancellable progress dialog with configurable text/range and optional automatic show-on-progress and close-on-completion behavior. |
 | `dialogs/messagedialog.h` | Arbitrary-label question boxes returning the selected option index, and OK-only notices; either can carry long selectable details that scroll instead of growing off-screen. |
 | `appdialogs/csettingspage.h`, `appdialogs/csettingsdialog.h` | Abstract settings-page contract and a multi-page settings dialog that applies every page, announces the change through `CSettingsNotifier`, manages focus order, and offers an explicit wipe-and-exit button and shortcut. |
