@@ -21,8 +21,9 @@ using ImageScaleFunction = std::function<void (QImage& dest, const QImage& sourc
 void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, ScaleFilter filter);
 
 // The filter for showing srcSize at destSize on a screen of devicePixelRatio: NearestNeighbor when magnifying 3x or more in logical
-// pixels on both axes, since the source pixels then show plainly; Auto otherwise.
-[[nodiscard]] ScaleFilter displayScaleFilter(QSize srcSize, QSize destSize, qreal devicePixelRatio);
+// pixels on both axes, since the source pixels then show plainly; filter otherwise.
+[[nodiscard]] ScaleFilter displayScaleFilter(QSize srcSize, QSize destSize, qreal devicePixelRatio, ScaleFilter filter = ScaleFilter::Auto);
 
 // Scales with displayScaleFilter()'s filter through scaler. Requires a scaler: scaleWithQt for Qt's own scaling.
-void resizeForDisplay(QImage& dest, const QImage& source, const QRect& srcRect, qreal devicePixelRatio, const ImageScaleFunction& scaler);
+void resizeForDisplay(QImage& dest, const QImage& source, const QRect& srcRect, qreal devicePixelRatio, const ImageScaleFunction& scaler,
+	ScaleFilter filter = ScaleFilter::Auto);

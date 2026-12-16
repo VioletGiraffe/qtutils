@@ -9,14 +9,14 @@ void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, Scale
 	dest = (srcRect.isEmpty() ? source : source.copy(srcRect)).scaled(dest.size(), Qt::IgnoreAspectRatio, mode);
 }
 
-ScaleFilter displayScaleFilter(QSize srcSize, QSize destSize, qreal devicePixelRatio)
+ScaleFilter displayScaleFilter(QSize srcSize, QSize destSize, qreal devicePixelRatio, ScaleFilter filter)
 {
 	const qreal magnification = std::min(qreal(destSize.width()) / srcSize.width(), qreal(destSize.height()) / srcSize.height()) / devicePixelRatio;
-	return magnification >= 3.0 ? ScaleFilter::NearestNeighbor : ScaleFilter::Auto;
+	return magnification >= 3.0 ? ScaleFilter::NearestNeighbor : filter;
 }
 
-void resizeForDisplay(QImage& dest, const QImage& source, const QRect& srcRect, qreal devicePixelRatio, const ImageScaleFunction& scaler)
+void resizeForDisplay(QImage& dest, const QImage& source, const QRect& srcRect, qreal devicePixelRatio, const ImageScaleFunction& scaler, ScaleFilter filter)
 {
 	assert_and_return_r(scaler, );
-	scaler(dest, source, srcRect, displayScaleFilter(srcRect.isEmpty() ? source.size() : srcRect.size(), dest.size(), devicePixelRatio));
+	scaler(dest, source, srcRect, displayScaleFilter(srcRect.isEmpty() ? source.size() : srcRect.size(), dest.size(), devicePixelRatio, filter));
 }

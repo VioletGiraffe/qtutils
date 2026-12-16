@@ -23,6 +23,9 @@ TEST_CASE("displayScaleFilter switches to nearest neighbor at 3x logical magnifi
 	CHECK(displayScaleFilter(src, { 18, 8 }, 1.0) == ScaleFilter::Auto);            // 3x on one axis only
 	CHECK(displayScaleFilter(src, { 18, 9 }, 2.0) == ScaleFilter::Auto);            // 1.5x in logical pixels
 	CHECK(displayScaleFilter(src, { 36, 18 }, 2.0) == ScaleFilter::NearestNeighbor);
+
+	CHECK(displayScaleFilter(src, { 4, 3 }, 1.0, ScaleFilter::Area) == ScaleFilter::Area);
+	CHECK(displayScaleFilter(src, { 18, 9 }, 1.0, ScaleFilter::Area) == ScaleFilter::NearestNeighbor);
 }
 
 TEST_CASE("resizeForDisplay scales with displayScaleFilter's filter", "[imagescaling]")
@@ -49,6 +52,9 @@ TEST_CASE("resizeForDisplay scales with displayScaleFilter's filter", "[imagesca
 
 		resizeForDisplay(dest, source, srcRect, 2.0, scaler);
 		CHECK(requestedFilter == ScaleFilter::Auto);
+
+		resizeForDisplay(dest, source, srcRect, 2.0, scaler, ScaleFilter::Area);
+		CHECK(requestedFilter == ScaleFilter::Area);
 	}
 
 	SECTION("Through scaleWithQt")
