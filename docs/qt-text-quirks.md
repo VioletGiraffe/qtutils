@@ -1,6 +1,6 @@
-# Qt text metrics quirks
+# Qt text quirks
 
-Known `QFontMetrics` traps with their remedies.
+Known traps of `QFontMetrics` and of `QTextDocument`'s HTML and Markdown conversions, with their remedies.
 
 ## Rounded widths
 
@@ -11,3 +11,28 @@ Known `QFontMetrics` traps with their remedies.
 - Only fonts with fractional advances are affected, so the symptom depends on the font and the exact string.
 - Remedy: size a rect that must hold text whole with `roundedUpTextWidth()` (`utils/painterutils.h`): the `QFontMetricsF`
   advance, rounded up.
+
+## Markdown export: `QTextDocument::toMarkdown()`
+
+Observed in Qt 6.12.1:
+- Bold, italics and code come from the font each fragment matches (`QFontInfo`), not from its format. The output depends on the
+  installed fonts: on Windows the offscreen platform matches a monospace, non-bold font for all text, and everything becomes code.
+- Every block outside a table is wrapped at 80 columns. No option turns it off.
+- A backslash goes before `#`, `*`, `+`, `-` or a number and `.` at the start of every text fragment, in headings and table cells too, where
+  Markdown would not read them as syntax: `### 1\. Title`.
+- Table header cells lose their inline formatting.
+- Remedy: `htmlToMarkdown()` (`text/markdownwriter.h`) writes the Markdown itself for the content it supports.
+
+## HTML import: `QTextDocument::setHtml()`
+
+- `<code>`, `<tt>`, `<kbd>`, `<samp>` and `<pre>` set only the font family, to `QFontDatabase::systemFont(QFontDatabase::FixedFont)`'s;
+  the fixed-pitch property stays unset.
+- Only the first paragraph of a `<blockquote>` gets `BlockQuoteLevel`; the others get only its 40 px margins.
+  A nested quote also gets level 1, with 80 px margins.
+- A paragraph after the first in a list item is a block outside the list, with the list's nesting depth as its indent.
+
+## Markdown import: `QTextDocument::setMarkdown()`
+
+- A hard line break starts a new block; the HTML import keeps a `<br>` inside its block as `QChar::LineSeparator`.
+- An escaped pipe inside a code span in a table cell keeps its backslash; GFM drops it.
+- An image gets one object replacement character for each piece md4c splits its alt text into.
