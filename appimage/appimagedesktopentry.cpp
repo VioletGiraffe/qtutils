@@ -1,10 +1,10 @@
 #include "appimagedesktopentry.h"
 #include "assert/advanced_assert.h"
 #include "qtcore_helpers/xdgkeyfile.hpp"
+#include "system/appimage.hpp" // cpputils
 
 DISABLE_COMPILER_WARNINGS
 #include <QAction>
-#include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -212,9 +212,7 @@ void setInstalled(const bool installed, QWidget* dialogParent)
 
 bool AppImageDesktopEntry::runningFromAppImage()
 {
-	// The executable is checked too: the AppImage runtime's environment reaches every program started from the AppImage
-	const QString appDir = QFileInfo{ qEnvironmentVariable("APPDIR") }.canonicalFilePath();
-	return !appDir.isEmpty() && !appImagePath().isEmpty() && QCoreApplication::applicationFilePath().startsWith(appDir + '/');
+	return !runningAppImagePath().empty();
 }
 
 bool AppImageDesktopEntry::installedForThisAppImage()
