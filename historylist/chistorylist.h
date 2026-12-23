@@ -87,7 +87,7 @@ const T& CHistoryList<T>::currentItem() const
 		return _list[currentIndex()];
 	else
 	{
-		static const T blank;
+		static const T blank{};
 		return blank;
 	}
 }
