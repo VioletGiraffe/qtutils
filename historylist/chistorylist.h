@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <vector>
 
 template <typename T>
 class CHistoryList
@@ -32,7 +33,7 @@ public:
 
 	[[nodiscard]] inline const T& operator[](size_t index) const { return _list[index]; }
 
-	[[nodiscard]] inline bool historyLocationSet() const { return _currentIndex <= _list.size(); }
+	[[nodiscard]] inline bool historyLocationSet() const { return _currentIndex < _list.size(); }
 
 	[[nodiscard]] inline const container_type& list() const { return _list; }
 
@@ -44,7 +45,8 @@ public:
 
 	// Actions
 	void addLatest(const T& item);
-	void addLatest(const std::vector<T>& items);
+	// Replaces the whole history. The last of several equal items is kept, and the newest item becomes current
+	void assign(const std::vector<T>& items);
 	const T& navigateBack();
 	const T& navigateForward();
 	void setCurrentIndex(size_t index);
@@ -118,28 +120,24 @@ size_t CHistoryList<T>::currentIndex() const
 template <typename T>
 void CHistoryList<T>::addLatest(const T& item)
 {
-	if (currentItem() == item)
+	if (!empty() && currentItem() == item) // currentItem() of an empty list is a default value
 		return;
 
+	// Never read item after the list changes: it may refer to an element of _list
 	const auto currentPosition = std::find(_list.begin(), _list.end(), item);
 	if (currentPosition == _list.end())
 		_list.push_back(item);
-	else if (size() > 1 && currentPosition != _list.end() - 1)
-		std::rotate(currentPosition, currentPosition + 1, _list.end());
-
-	assert_r(!empty());
-	// Rebuild only when there are entries between the cursor and the just-added newest item to pull to the front.
-	// At _currentIndex >= size()-2 there are none, so the rebuild would reproduce the list verbatim; skip the copy.
-	if (size() > 1 && _currentIndex < size() - 2)
+	else
 	{
-		decltype(_list) newList;
-		for (size_t i = _currentIndex + 1; i < size() - 1; ++i)
-			newList.push_back(std::move(_list[i]));
-		for (size_t i = 0; i <= _currentIndex; ++i)
-			newList.push_back(std::move(_list[i]));
-		_list = newList;
-		_list.emplace_back(item);
+		// The items after the moved one shift by one: the cursor must stay on its item
+		if (static_cast<size_t>(currentPosition - _list.begin()) < _currentIndex)
+			--_currentIndex;
+		std::rotate(currentPosition, currentPosition + 1, _list.end());
 	}
+
+	// The items ahead of the cursor go to the front: going back from the new item must lead to the item that was current
+	if (size() > 1)
+		std::rotate(_list.begin(), _list.begin() + _currentIndex + 1, _list.end() - 1);
 
 	if (_list.size() > _maxSize)
 		_list.pop_front();
@@ -148,7 +146,7 @@ void CHistoryList<T>::addLatest(const T& item)
 }
 
 template <typename T>
-void CHistoryList<T>::addLatest(const std::vector<T>& items)
+void CHistoryList<T>::assign(const std::vector<T>& items)
 {
 	_list = container_type(items.begin(), items.end());
 	_list = SetOperations::uniqueElements<SetOperations::ItemOrder::KeepLastOccurrence>(_list);

@@ -22,7 +22,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | Header | Facility |
 |---|---|
 | `settings/csettings.h` | Thin `QSettings` wrapper with process-wide application, organization, and format overrides plus value/key/clear operations. |
-| `historylist/chistorylist.h` | Bounded, deduplicating generic history with cursor navigation, bulk restore, endpoint queries, and iteration. |
+| `historylist/chistorylist.h` | Bounded, deduplicating generic history with cursor navigation, bulk assignment, endpoint queries, and iteration. |
 | `widgets/chistorycombobox.h` | Editable most-recent-first history combo box: the owner records entries, `maxCount()` caps them; Enter activation signaling, previous-item selection, optional editor clearing, optional sizing to the current text, and `QSettings` persistence. |
 | `logger/cloggerinterface.h`, `logger/cloggerinmemory.h` | Logger interface, per-type singleton accessor, and thread-safe bounded in-memory logger that snapshots its retained lines. |
 

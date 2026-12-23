@@ -38,6 +38,7 @@ mac*|linux*|freebsd{
 SOURCES += \
 	main.cpp \
 	findmatchespopup_test.cpp \
+	historylist_test.cpp \
 	imagescaling_test.cpp \
 	lightningfastviewersearch_test.cpp \
 	markdownwriter_test.cpp \
