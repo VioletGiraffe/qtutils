@@ -77,4 +77,13 @@ namespace NaturalSort {
 		return lessThan(l, r, false);
 	}
 
+	// Case-insensitive natural order for the keys of a map or a set.
+	// Natural order alone may treat different strings as equal ("01" and "1"), and the container would merge them.
+	struct MapKeyLess {
+		[[nodiscard]] bool operator()(QStringView l, QStringView r) const noexcept {
+			const int naturalOrder = compare(l, r, false);
+			return naturalOrder != 0 ? naturalOrder < 0 : l < r;
+		}
+	};
+
 }

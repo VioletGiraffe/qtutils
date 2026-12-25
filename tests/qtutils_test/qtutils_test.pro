@@ -42,4 +42,5 @@ SOURCES += \
 	imagescaling_test.cpp \
 	lightningfastviewersearch_test.cpp \
 	markdownwriter_test.cpp \
+	naturalsort_test.cpp \
 	texteditsearch_test.cpp
