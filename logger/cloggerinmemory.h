@@ -2,11 +2,12 @@
 
 #include "cloggerinterface.h"
 
-#include <deque>
+#include "container/chunked_deque.hpp"
+
 #include <mutex>
 
 // Thread-safe: intended as a global sink fed from an installed Qt message handler, which fires on any thread.
-// Bounded: retains only the most recent lines up to the configured cap. std::deque is used so evicting the oldest entry on overflow is O(1)
+// Bounded: retains only the most recent lines up to the configured cap.
 class CLoggerInMemory : public CLoggerInterface
 {
 public:
@@ -21,6 +22,6 @@ private:
 	void trimToMaxEntriesLocked();
 
 	mutable std::mutex _mutex;
-	std::deque<QString> _entries;
+	chunked_deque<QString> _entries;
 	size_t _maxEntries = 10'000;
 };
