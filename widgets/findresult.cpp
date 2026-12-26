@@ -1,6 +1,24 @@
 #include "findresult.h"
 
-#include <iterator>
+// The index of the first match 'isBefore' is false for. std::partition_point would step through the matches one by one.
+template <typename Predicate>
+static size_t firstIndexNotBefore(const MatchList& matches, const Predicate& isBefore)
+{
+	size_t first = 0;
+	for (size_t count = matches.size(); count > 0;)
+	{
+		const size_t half = count / 2;
+		if (isBefore(matches[first + half]))
+		{
+			first += half + 1;
+			count -= half + 1;
+		}
+		else
+			count = half;
+	}
+
+	return first;
+}
 
 static QTextDocument::FindFlags withoutBackward(QTextDocument::FindFlags flags)
 {
@@ -32,9 +50,9 @@ MatchCount MatchCounting::count(int64_t contentSize, std::optional<int64_t> sele
 	if (!selectedStart)
 		return result;
 
-	const auto stored = std::partition_point(matches->cbegin(), matches->cend(), [&](const MatchRange& match) { return match.start < *selectedStart; });
-	if (stored != matches->cend() && stored->start == *selectedStart)
-		result.number = stored - matches->cbegin() + 1;
+	const size_t index = firstIndexNotBefore(*matches, [&](const MatchRange& match) { return match.start < *selectedStart; });
+	if (index < matches->size() && (*matches)[index].start == *selectedStart)
+		result.number = static_cast<int64_t>(index) + 1;
 
 	return result;
 }
@@ -47,9 +65,9 @@ std::optional<std::pair<FindResult, MatchRange>> MatchCounting::findStored(int64
 	if (matches->empty())
 		return std::pair{ FindResult::NotFound, MatchRange{} };
 
-	const auto firstPast = std::partition_point(matches->cbegin(), matches->cend(), [from](const MatchRange& match) { return match.start < from; });
-	if (backward ? firstPast != matches->cbegin() : firstPast != matches->cend())
-		return std::pair{ FindResult::Found, backward ? *std::prev(firstPast) : *firstPast };
+	const size_t firstPast = firstIndexNotBefore(*matches, [from](const MatchRange& match) { return match.start < from; });
+	if (backward ? firstPast > 0 : firstPast < matches->size())
+		return std::pair{ FindResult::Found, (*matches)[backward ? firstPast - 1 : firstPast] };
 
 	if (!wrapAround)
 		return std::pair{ FindResult::NotFound, MatchRange{} };
@@ -61,4 +79,13 @@ QRegularExpression withCaseSensitivity(QRegularExpression rx, QTextDocument::Fin
 {
 	rx.setPatternOptions(rx.patternOptions().setFlag(QRegularExpression::CaseInsensitiveOption, !flags.testFlag(QTextDocument::FindCaseSensitively)));
 	return rx;
+}
+
+MatchIndexRange matchesOverlapping(const MatchList& matches, int64_t from, int64_t to)
+{
+	MatchIndexRange range{ .first = firstIndexNotBefore(matches, [from](const MatchRange& match) { return match.start + match.length <= from; }) };
+	for (auto match = matches.nth(range.first); match != matches.end() && match->start < to; ++match)
+		++range.count;
+
+	return !range.empty() ? range : MatchIndexRange{};
 }

@@ -22,9 +22,12 @@ RESTORE_COMPILER_WARNINGS
 #include <memory>
 #include <vector>
 
-static std::shared_ptr<const std::vector<MatchRange>> threeMatches()
+static std::shared_ptr<const MatchList> threeMatches()
 {
-	return std::make_shared<const std::vector<MatchRange>>(std::vector<MatchRange>{ { 0, 1 }, { 5, 1 }, { 9, 1 } });
+	auto matches = std::make_shared<MatchList>();
+	for (const int64_t start : { 0, 5, 9 })
+		matches->push_back({ start, 1 });
+	return matches;
 }
 
 static MatchDescription describeMatch(MatchRange match)

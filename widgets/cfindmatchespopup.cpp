@@ -165,7 +165,7 @@ private:
 
 } // namespace
 
-CFindMatchesPopup::CFindMatchesPopup(std::shared_ptr<const std::vector<MatchRange>> matches, int64_t currentIndex, DescribeMatch describeMatch, SelectMatch selectMatch, QWidget* parent) :
+CFindMatchesPopup::CFindMatchesPopup(std::shared_ptr<const MatchList> matches, int64_t currentIndex, DescribeMatch describeMatch, SelectMatch selectMatch, QWidget* parent) :
 	QFrame{ parent }
 {
 	assert_r(matches && !matches->empty());

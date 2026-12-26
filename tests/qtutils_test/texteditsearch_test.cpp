@@ -23,7 +23,7 @@ RESTORE_COMPILER_WARNINGS
 
 using Pattern = std::variant<QString, QRegularExpression>;
 
-static std::vector<std::pair<int64_t, int64_t>> rangesOf(const std::vector<MatchRange>& matches)
+static std::vector<std::pair<int64_t, int64_t>> rangesOf(const MatchList& matches)
 {
 	std::vector<std::pair<int64_t, int64_t>> ranges;
 	for (const MatchRange& match : matches)

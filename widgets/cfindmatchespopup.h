@@ -8,7 +8,6 @@ RESTORE_COMPILER_WARNINGS
 
 #include <functional>
 #include <memory>
-#include <vector>
 
 class QAbstractItemView;
 
@@ -23,7 +22,7 @@ public:
 	using SelectMatch = std::function<void (int64_t index, MatchRange match)>;
 
 	// Requires at least one match. currentIndex: the row to start on, which is not selected in the host again; -1 for none.
-	CFindMatchesPopup(std::shared_ptr<const std::vector<MatchRange>> matches, int64_t currentIndex, DescribeMatch describeMatch, SelectMatch selectMatch, QWidget* parent);
+	CFindMatchesPopup(std::shared_ptr<const MatchList> matches, int64_t currentIndex, DescribeMatch describeMatch, SelectMatch selectMatch, QWidget* parent);
 
 	// Shows the list in 'globalArea' against its 'anchorEdge', Qt::TopEdge or Qt::BottomEdge, as tall as the rows need up to the area's height
 	void popUp(const QRect& globalArea, Qt::Edge anchorEdge);

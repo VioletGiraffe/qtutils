@@ -51,7 +51,7 @@ public:
 	[[nodiscard]] MatchCount countMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline);
 	[[nodiscard]] MatchCount countMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline);
 	// The matches the last count stored, in order; null before any count
-	[[nodiscard]] std::shared_ptr<const std::vector<MatchRange>> countedMatches() const;
+	[[nodiscard]] std::shared_ptr<const MatchList> countedMatches() const;
 	// Tests lower it from maxStoredMatches; a count started before the call keeps the previous cap
 	void setMaxStoredMatches(size_t maxMatches);
 	// The location is the line number in text mode and the offset in hex mode. A text mode excerpt stays within the match's line.

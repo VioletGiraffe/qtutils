@@ -203,11 +203,15 @@ TEST_CASE("Find through the counted regex matches", "[lightningviewer][find][reg
 
 TEST_CASE("Matches overlapping a range", "[findresult]")
 {
-	const std::vector<MatchRange> matches{ { 0, 2 }, { 5, 3 }, { 10, 1 } };
+	MatchList matches;
+	for (const MatchRange match : { MatchRange{ 0, 2 }, MatchRange{ 5, 3 }, MatchRange{ 10, 1 } })
+		matches.push_back(match);
+
 	const auto startsOverlapping = [&](int64_t from, int64_t to) {
 		std::vector<int64_t> starts;
-		for (const MatchRange& match : matchesOverlapping(matches, from, to))
-			starts.push_back(match.start);
+		const MatchIndexRange overlapping = matchesOverlapping(matches, from, to);
+		for (size_t i = overlapping.first; i < overlapping.first + overlapping.count; ++i)
+			starts.push_back(matches[i].start);
 		return starts;
 	};
 
@@ -216,4 +220,20 @@ TEST_CASE("Matches overlapping a range", "[findresult]")
 	CHECK(startsOverlapping(2, 5).empty()); // Touching both ends, overlapping neither
 	CHECK(startsOverlapping(7, 11) == std::vector<int64_t>{ 5, 10 });
 	CHECK(startsOverlapping(11, 20).empty());
+	CHECK(matchesOverlapping(matches, 11, 20) == MatchIndexRange{}); // Equal wherever nothing overlaps: a view compares it with what it shows
+}
+
+TEST_CASE("Matches overlapping a range of a long list", "[findresult]")
+{
+	MatchList matches;
+	for (int64_t i = 0; i < 1000; ++i)
+		matches.push_back({ i * 10, 3 });
+
+	for (int64_t i = 0; i < 1000; ++i)
+	{
+		const size_t index = static_cast<size_t>(i);
+		REQUIRE(matchesOverlapping(matches, i * 10 + 2, i * 10 + 3) == MatchIndexRange{ index, 1 }); // The match's last character
+		REQUIRE(matchesOverlapping(matches, i * 10 + 3, i * 10 + 4).empty()); // The one after it
+		REQUIRE(matchesOverlapping(matches, i * 10 + 3, i * 10 + 25) == (i < 998 ? MatchIndexRange{ index + 1, 2 } : i == 998 ? MatchIndexRange{ 999, 1 } : MatchIndexRange{}));
+	}
 }

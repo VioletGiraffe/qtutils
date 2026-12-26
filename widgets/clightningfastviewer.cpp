@@ -1698,7 +1698,7 @@ MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& ex
 	});
 }
 
-std::shared_ptr<const std::vector<MatchRange>> CLightningFastViewerWidget::countedMatches() const
+std::shared_ptr<const MatchList> CLightningFastViewerWidget::countedMatches() const
 {
 	return _matchCounting ? _matchCounting->matches : nullptr;
 }

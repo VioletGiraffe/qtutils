@@ -16,7 +16,6 @@ RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
 #include <memory>
-#include <vector>
 
 class CFadingNotice;
 class CFindMatchesPopup;
@@ -58,7 +57,7 @@ public:
 		virtual MatchCount countMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) = 0;
 		virtual void clearHighlights() = 0;
 		// The matches the last count stored, in order; null before any count
-		[[nodiscard]] virtual std::shared_ptr<const std::vector<MatchRange>> countedMatches() const = 0;
+		[[nodiscard]] virtual std::shared_ptr<const MatchList> countedMatches() const = 0;
 		// contextLength: the most characters of the match's line to include on either side of the match
 		virtual MatchDescription describeMatch(MatchRange match, int64_t contextLength) = 0;
 		// Makes the match the current one, as a search stopping at it does

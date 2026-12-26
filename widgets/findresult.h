@@ -1,6 +1,7 @@
 #pragma once
 
 #include "compiler/compiler_warnings_control.h"
+#include "container/chunked_deque.hpp"
 
 DISABLE_COMPILER_WARNINGS
 #include <QRegularExpression>
@@ -8,15 +9,12 @@ DISABLE_COMPILER_WARNINGS
 #include <QTextDocument>
 RESTORE_COMPILER_WARNINGS
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 #include <utility>
 #include <variant>
-#include <vector>
 
 enum class FindResult { NotFound, Found, FoundAfterWrapAround };
 
@@ -26,6 +24,9 @@ struct MatchRange
 	int64_t start = 0;
 	int64_t length = 0;
 };
+
+// Grows without copying: a vector would briefly need up to three times the matches' memory
+using MatchList = chunked_deque<MatchRange>;
 
 // Matches counted from the start of the content, as a forward search steps through them
 struct MatchCount
@@ -63,7 +64,7 @@ struct MatchCounting
 
 	Pattern pattern;
 	QTextDocument::FindFlags flags; // Without FindBackward
-	std::shared_ptr<std::vector<MatchRange>> matches = std::make_shared<std::vector<MatchRange>>(); // Sorted and non-overlapping
+	std::shared_ptr<MatchList> matches = std::make_shared<MatchList>(); // Sorted and non-overlapping
 	size_t maxStored;
 	int64_t total = 0;
 	int64_t countedUpTo = 0; // Every match starting before this position is counted
@@ -72,13 +73,18 @@ struct MatchCounting
 // 'rx' with the case sensitivity FindCaseSensitively sets, as QTextDocument::find() applies it
 [[nodiscard]] QRegularExpression withCaseSensitivity(QRegularExpression rx, QTextDocument::FindFlags flags);
 
-// The matches overlapping [from, to). 'matches' must be sorted and non-overlapping, as a count stores them.
-[[nodiscard]] inline std::span<const MatchRange> matchesOverlapping(std::span<const MatchRange> matches, int64_t from, int64_t to)
+// Consecutive matches of a MatchList
+struct MatchIndexRange
 {
-	const auto first = std::partition_point(matches.begin(), matches.end(), [from](const MatchRange& match) { return match.start + match.length <= from; });
-	const auto last = std::partition_point(first, matches.end(), [to](const MatchRange& match) { return match.start < to; });
-	return { first, last };
-}
+	size_t first = 0;
+	size_t count = 0;
+
+	[[nodiscard]] bool empty() const { return count == 0; }
+	[[nodiscard]] bool operator==(const MatchIndexRange&) const = default;
+};
+
+// The matches overlapping [from, to); all zero when there are none. 'matches' must be sorted and non-overlapping, as a count stores them.
+[[nodiscard]] MatchIndexRange matchesOverlapping(const MatchList& matches, int64_t from, int64_t to);
 
 // One match as a list of matches shows it
 struct MatchDescription

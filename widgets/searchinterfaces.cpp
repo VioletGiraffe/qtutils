@@ -19,8 +19,8 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
-#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -241,7 +241,7 @@ void CTextEditSearchInterface<TextEdit>::clearHighlights()
 }
 
 template <class TextEdit>
-std::shared_ptr<const std::vector<MatchRange>> CTextEditSearchInterface<TextEdit>::countedMatches() const
+std::shared_ptr<const MatchList> CTextEditSearchInterface<TextEdit>::countedMatches() const
 {
 	return _matchCounting ? _matchCounting->matches : nullptr;
 }
@@ -298,7 +298,7 @@ MatchCount CTextEditSearchInterface<TextEdit>::matchCountOf(const MatchCounting&
 template <class TextEdit>
 void CTextEditSearchInterface<TextEdit>::updateVisibleHighlights()
 {
-	std::span<const MatchRange> visible;
+	MatchIndexRange visible;
 	if (_highlight && _matchCounting)
 	{
 		// Corners of the viewport: everything between them is in view, or scrolled off sideways on a line that is
@@ -308,11 +308,10 @@ void CTextEditSearchInterface<TextEdit>::updateVisibleHighlights()
 		visible = matchesOverlapping(*_matchCounting->matches, firstVisible, lastVisible + 1);
 	}
 
-	const std::pair<size_t, size_t> highlighted{ visible.empty() ? 0 : static_cast<size_t>(visible.data() - _matchCounting->matches->data()), visible.size() };
-	if (highlighted == _highlighted)
+	if (visible == _highlighted)
 		return;
 
-	_highlighted = highlighted;
+	_highlighted = visible;
 
 	QList<QTextEdit::ExtraSelection> selections = selectionsOtherThanHighlights(_textEdit);
 	if (!visible.empty())
@@ -325,8 +324,9 @@ void CTextEditSearchInterface<TextEdit>::updateVisibleHighlights()
 			highlightFormat.setForeground(text); // Otherwise the syntax colours stay
 		highlightFormat.setProperty(searchHighlightProperty, true);
 
-		for (const MatchRange& match : visible)
+		for (size_t i = visible.first; i < visible.first + visible.count; ++i)
 		{
+			const MatchRange& match = (*_matchCounting->matches)[i];
 			QTextCursor cursor{ _textEdit.document() };
 			cursor.setPosition(static_cast<int>(match.start));
 			cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
@@ -367,7 +367,7 @@ void CLightningFastViewerSearchInterface::clearHighlights()
 	_viewer.setCountedMatchesHighlighted(false);
 }
 
-std::shared_ptr<const std::vector<MatchRange>> CLightningFastViewerSearchInterface::countedMatches() const
+std::shared_ptr<const MatchList> CLightningFastViewerSearchInterface::countedMatches() const
 {
 	return _viewer.countedMatches();
 }

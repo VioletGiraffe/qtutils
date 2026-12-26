@@ -333,7 +333,7 @@ void CFindBar::toggleMatchList()
 
 	assert_and_return_r(parentWidget() && _searchInterface, );
 
-	std::shared_ptr<const std::vector<MatchRange>> matches = _searchInterface->countedMatches();
+	std::shared_ptr<const MatchList> matches = _searchInterface->countedMatches();
 	if (!matches || matches->empty())
 		return;
 

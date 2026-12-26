@@ -2,11 +2,8 @@
 
 #include "cfindbar.h"
 
-#include <cstddef>
 #include <memory>
 #include <optional>
-#include <utility>
-#include <vector>
 
 class CLightningFastViewerWidget;
 class QPlainTextEdit;
@@ -28,7 +25,7 @@ public:
 	MatchCount countMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) override;
 	MatchCount countMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) override;
 	void clearHighlights() override;
-	std::shared_ptr<const std::vector<MatchRange>> countedMatches() const override;
+	std::shared_ptr<const MatchList> countedMatches() const override;
 	MatchDescription describeMatch(MatchRange match, int64_t contextLength) override;
 	void selectMatch(MatchRange match) override;
 
@@ -45,8 +42,8 @@ private:
 	TextEdit& _textEdit;
 	std::optional<MatchCounting> _matchCounting;
 	std::unique_ptr<ViewportPaintObserver> _paintObserver; // Also the context of the document connection
-	// The stored matches the view highlights, as {first index, count}: unchanged ones are not set again, since setting repaints. Unknown after a new count.
-	std::optional<std::pair<size_t, size_t>> _highlighted;
+	// The stored matches the view highlights: unchanged ones are not set again, since setting repaints. Unknown after a new count.
+	std::optional<MatchIndexRange> _highlighted;
 	bool _highlight = false;
 };
 
@@ -63,7 +60,7 @@ public:
 	MatchCount countMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) override;
 	MatchCount countMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) override;
 	void clearHighlights() override;
-	std::shared_ptr<const std::vector<MatchRange>> countedMatches() const override;
+	std::shared_ptr<const MatchList> countedMatches() const override;
 	MatchDescription describeMatch(MatchRange match, int64_t contextLength) override;
 	void selectMatch(MatchRange match) override;
 
