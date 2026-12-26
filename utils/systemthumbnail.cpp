@@ -4,6 +4,7 @@
 #if defined _WIN32 || defined __APPLE__
 #include <filesystem>
 #else
+#include "container/flat_map.hpp"
 #include "qtcore_helpers/xdgkeyfile.hpp"
 #include "system/shellwords.hpp"
 
@@ -111,27 +112,13 @@ constexpr std::array<CacheFolder, 4> cacheFolders{ {
 	return !image.isNull() && isCurrent(image, cachePath, fileModified) ? image : QImage{};
 }
 
-struct Thumbnailer
+// MIME type -> its thumbnailer's command line: Exec's words, never empty, field codes unexpanded
+using ThumbnailerCommandLines = flat_map<QString, QStringList>;
+
+// dataFolders: the user's first. A file name hides the same name in a later folder.
+[[nodiscard]] ThumbnailerCommandLines readThumbnailers(const QStringList& dataFolders)
 {
-	QStringList mimeTypes;
-	QStringList commandLine; // Exec's words, field codes unexpanded
-};
-
-// The installed thumbnailers, those in the user's data folder first. A file name hides the same name in a later folder.
-// Read again whenever the data folders change.
-[[nodiscard]] std::vector<Thumbnailer> installedThumbnailers()
-{
-	static std::mutex mutex;
-	static QStringList readFolders;
-	static std::vector<Thumbnailer> thumbnailers;
-
-	const QStringList dataFolders = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
-	std::lock_guard locker{ mutex };
-	if (dataFolders == readFolders)
-		return thumbnailers;
-
-	readFolders = dataFolders;
-	thumbnailers.clear();
+	ThumbnailerCommandLines commandLines;
 	QStringList readFileNames;
 	for (const QString& dataFolder : dataFolders)
 	{
@@ -155,33 +142,45 @@ struct Thumbnailer
 			if (!words || words->empty())
 				continue;
 
-			Thumbnailer& thumbnailer = thumbnailers.emplace_back();
-			thumbnailer.mimeTypes = XdgKeyFile::unescapedList(keys.value(QStringLiteral("MimeType")));
+			QStringList commandLine;
 			for (const std::string& word : *words)
-				thumbnailer.commandLine.push_back(QString::fromStdString(word));
+				commandLine.push_back(QString::fromStdString(word));
+
+			// The first thumbnailer read for a type is the one used
+			for (const QString& mimeType : XdgKeyFile::unescapedList(keys.value(QStringLiteral("MimeType"))))
+				commandLines.try_emplace(mimeType, commandLine);
 		}
 	}
 
-	return thumbnailers;
+	return commandLines;
 }
 
-// The thumbnailer for the file's MIME type, else for one of its aliases, else for one of its parent types
-[[nodiscard]] std::optional<Thumbnailer> thumbnailerFor(const QString& path)
+// The command line of the thumbnailer for the file's MIME type, else for one of its aliases, else for one of its parent types.
+// The error is the reason there is none.
+[[nodiscard]] std::expected<QStringList, QString> thumbnailerCommandLineFor(const QString& path)
 {
-	const std::vector<Thumbnailer> thumbnailers = installedThumbnailers();
-	if (thumbnailers.empty())
-		return std::nullopt;
-
 	const QMimeType type = QMimeDatabase{}.mimeTypeForFile(path);
 	const QStringList typeNames = QStringList{ type.name() } + type.aliases() + type.allAncestors();
-	for (const QString& typeName : typeNames)
+	const QStringList dataFolders = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+
+	static std::mutex mutex;
+	static QStringList readFolders;
+	static ThumbnailerCommandLines commandLines; // Of the thumbnailers in readFolders
+
+	std::lock_guard locker{ mutex };
+	if (dataFolders != readFolders)
 	{
-		const auto thumbnailer = std::ranges::find_if(thumbnailers, [&typeName](const Thumbnailer& t) { return t.mimeTypes.contains(typeName); });
-		if (thumbnailer != thumbnailers.end())
-			return *thumbnailer;
+		commandLines = readThumbnailers(dataFolders);
+		readFolders = dataFolders;
 	}
 
-	return std::nullopt;
+	for (const QString& typeName : typeNames)
+	{
+		if (const QStringList* const commandLine = commandLines.find_value(typeName))
+			return *commandLine;
+	}
+
+	return std::unexpected{ QStringLiteral("no thumbnailer for %1").arg(type.name()) };
 }
 
 // bubblewrap's arguments up to the command: the file system read-only, privateTmp as /tmp and the only writable folder, no network
@@ -263,7 +262,7 @@ struct ThumbnailerFailure
 	return std::unexpected{ ThumbnailerFailure{ ThumbnailerFailure::Kind::FailedOnFile, std::move(reason) } };
 }
 
-[[nodiscard]] std::expected<QImage, ThumbnailerFailure> runThumbnailer(const Thumbnailer& thumbnailer, const QString& inputPath, const int size, const std::atomic_bool* cancelled)
+[[nodiscard]] std::expected<QImage, ThumbnailerFailure> runThumbnailer(const QStringList& commandLine, const QString& inputPath, const int size, const std::atomic_bool* cancelled)
 {
 	// A sandboxed thumbnailer gets the path a symlink leads to: bubblewrap refuses a symlink as a mount point, and the symlink
 	// itself can be in a folder the sandbox hides, such as /tmp
@@ -298,7 +297,7 @@ struct ThumbnailerFailure
 
 	const QByteArray thumbnailerInputUri = fileUri(thumbnailerInput);
 	QStringList arguments;
-	for (const QString& word : thumbnailer.commandLine)
+	for (const QString& word : commandLine)
 		arguments.push_back(expandedWord(word, thumbnailerInput, thumbnailerInputUri, thumbnailerOutputPath, size));
 
 	QString program = arguments.takeFirst();
@@ -314,7 +313,7 @@ struct ThumbnailerFailure
 	// Killed as a process group: a thumbnailer that is a script has children of its own
 	process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
 	process.start(program, arguments);
-	const QString& thumbnailerName = thumbnailer.commandLine.front();
+	const QString& thumbnailerName = commandLine.front();
 	if (!process.waitForStarted())
 		return notRunToTheEnd(QStringLiteral("the thumbnailer %1 did not start: %2").arg(thumbnailerName, process.errorString()));
 
@@ -404,12 +403,12 @@ std::expected<QImage, QString> systemThumbnail(const QString& path, const int re
 	if (!currentCachedImage(thumbnailsFolder + '/' + failFolder + '/' + fileName, modified).isNull())
 		return std::unexpected{ QStringLiteral("a thumbnailer failure is recorded for this file") };
 
-	const std::optional<Thumbnailer> thumbnailer = thumbnailerFor(absolutePath);
-	if (!thumbnailer)
-		return std::unexpected{ QStringLiteral("no thumbnailer for %1").arg(QMimeDatabase{}.mimeTypeForFile(absolutePath).name()) };
+	std::expected<QStringList, QString> commandLine = thumbnailerCommandLineFor(absolutePath);
+	if (!commandLine)
+		return std::unexpected{ std::move(commandLine.error()) };
 
 	const CacheFolder& folder = *std::ranges::find_if(cacheFolders, [smallestSize](const CacheFolder& f) { return f.size >= smallestSize; });
-	std::expected<QImage, ThumbnailerFailure> made = runThumbnailer(*thumbnailer, absolutePath, folder.size, cancelled);
+	std::expected<QImage, ThumbnailerFailure> made = runThumbnailer(*commandLine, absolutePath, folder.size, cancelled);
 	if (!made)
 	{
 		// The standard records no failure for a file the program cannot read
