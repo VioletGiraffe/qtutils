@@ -48,10 +48,6 @@ jobs:
         "QT_ROOT_DIR=$env:RUNNER_TEMP\Qt" >> $env:GITHUB_ENV
         "$env:RUNNER_TEMP\Qt\bin" >> $env:GITHUB_PATH
 
-    - name: Setup MSVC Developer Command Prompt
-      if: startsWith(matrix.os, 'windows')
-      uses: ilammy/msvc-dev-cmd@v1
-
     - name: Linux - install build dependencies
       if: startsWith(matrix.os, 'ubuntu')
       run: |
