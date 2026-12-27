@@ -98,6 +98,7 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 | `qtcore_helpers/qstring_hash.hpp` | `QStringHash`: transparent, avalanching rapidhash of the UTF-16 data; with `std::equal_to<>`, a `QString`-keyed hash map finds keys by `QStringView`. |
 | `qtcore_helpers/qstring_helpers.hpp` | `QSL` and `QL1` aliases for `QStringLiteral` and `QLatin1String`. |
 | `qtcore_helpers/qt_helpers.hpp` | `CR` assignment sink that asserts a Qt `connect()` result. |
+| `qtcore_helpers/rowselection.hpp` | Reads and replaces an item view's selection of whole rows in near-linear time, with one `selectionChanged` signal, where `QItemSelectionModel` takes time quadratic in the number of selected ranges. |
 | `qtcore_helpers/xdgkeyfile.hpp` | Reads the key files of freedesktop.org's Desktop Entry Specification (desktop entries, `mimeapps.list`, thumbnailer entries) into groups of raw values; unescapes string, list and localized values. |
 | `std_helpers/qt_container_helpers.hpp` | Copying/moving conversion from Qt containers to `std::vector`, typed conversion, and conversion from simple standard containers to Qt containers. |
 | `text/markdownwriter.h` | HTML to GitHub-flavored Markdown through `QTextDocument`, without line wrapping and with minimal escaping, for a supported subset of content; the result is checked by parsing it back. The rest goes to `QTextDocument::toMarkdown()`. |

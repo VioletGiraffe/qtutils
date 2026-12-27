@@ -40,7 +40,9 @@ SOURCES += \
 	findmatchespopup_test.cpp \
 	historylist_test.cpp \
 	imagescaling_test.cpp \
+	lightningfastviewercolumns_test.cpp \
 	lightningfastviewersearch_test.cpp \
 	markdownwriter_test.cpp \
 	naturalsort_test.cpp \
+	rowselection_test.cpp \
 	texteditsearch_test.cpp
