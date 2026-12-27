@@ -1,3 +1,4 @@
+#include "utils/cexactsizeiconengine.h"
 #include "utils/imagescaling.h"
 #include "qtcore_helpers/catch_qt.hpp"
 
@@ -8,7 +9,9 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QColor>
+#include <QIcon>
 #include <QImage>
+#include <QPixmap>
 #include <QRect>
 #include <QSize>
 RESTORE_COMPILER_WARNINGS
@@ -26,6 +29,39 @@ TEST_CASE("displayScaleFilter switches to nearest neighbor at 3x logical magnifi
 
 	CHECK(displayScaleFilter(src, { 4, 3 }, 1.0, ScaleFilter::Area) == ScaleFilter::Area);
 	CHECK(displayScaleFilter(src, { 18, 9 }, 1.0, ScaleFilter::Area) == ScaleFilter::NearestNeighbor);
+}
+
+TEST_CASE("scaledImage uses the application's scaler with Area to shrink and Auto to enlarge", "[imagescaling]")
+{
+	QImage source(6, 3, QImage::Format_RGB32);
+	source.fill(Qt::red);
+	source.setPixelColor(2, 1, Qt::blue);
+	REQUIRE(scaledImage(source, { 4, 2 }) == source.scaled(4, 2, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)); // None set yet
+
+	std::optional<ScaleFilter> requestedFilter;
+	setApplicationImageScaler([&](QImage& dest, const QImage&, const QRect& srcRect, ScaleFilter filter) {
+		CHECK(srcRect.isEmpty());
+		requestedFilter = filter;
+		dest.fill(Qt::green);
+	});
+	const auto filterFor = [&](const QSize& targetSize) {
+		requestedFilter.reset();
+		CHECK(scaledImage(source, targetSize).size() == targetSize);
+		return requestedFilter;
+	};
+	CHECK(filterFor({ 4, 2 }) == ScaleFilter::Area);
+	CHECK(filterFor({ 4, 3 }) == ScaleFilter::Area);
+	CHECK(filterFor({ 12, 6 }) == ScaleFilter::Auto);
+	CHECK_FALSE(filterFor({ 6, 3 })); // Not scaled
+	CHECK(scaledImage(source, { 6, 3 }) == source);
+
+	CHECK(scaledDownToFit(source, 4).pixelColor(0, 0) == Qt::green);
+	CHECK(scaledDownToFit(source, 4).size() == QSize{ 4, 2 });
+	const QIcon icon{ new CExactSizeIconEngine{ source, CExactSizeIconEngine::SmallSource::Enlarge } };
+	CHECK(icon.pixmap(QSize{ 12, 6 }, 1.0).toImage().pixelColor(0, 0) == Qt::green);
+
+	setApplicationImageScaler({});
+	CHECK(scaledImage(source, { 4, 2 }) == source.scaled(4, 2, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
 }
 
 TEST_CASE("resizeForDisplay scales with displayScaleFilter's filter", "[imagescaling]")

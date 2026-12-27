@@ -2,6 +2,9 @@
 #include "assert/advanced_assert.h"
 
 #include <algorithm>
+#include <utility>
+
+static ImageScaleFunction g_applicationImageScaler = scaleWithQt;
 
 void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, ScaleFilter filter)
 {
@@ -9,12 +12,28 @@ void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, Scale
 	dest = (srcRect.isEmpty() ? source : source.copy(srcRect)).scaled(dest.size(), Qt::IgnoreAspectRatio, mode);
 }
 
+void setApplicationImageScaler(ImageScaleFunction scaler)
+{
+	g_applicationImageScaler = scaler ? std::move(scaler) : ImageScaleFunction{ scaleWithQt };
+}
+
+QImage scaledImage(const QImage& image, const QSize& targetSize)
+{
+	if (image.size() == targetSize)
+		return image;
+
+	const bool shrinks = targetSize.width() < image.width() || targetSize.height() < image.height();
+	QImage scaled{ targetSize, image.format() };
+	g_applicationImageScaler(scaled, image, QRect{}, shrinks ? ScaleFilter::Area : ScaleFilter::Auto);
+	return scaled;
+}
+
 QImage scaledDownToFit(const QImage& image, const int maxSize)
 {
 	if (image.width() <= maxSize && image.height() <= maxSize)
 		return image;
 
-	return image.scaled(maxSize, maxSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	return scaledImage(image, image.size().scaled(maxSize, maxSize, Qt::KeepAspectRatio).expandedTo({ 1, 1 }));
 }
 
 ScaleFilter displayScaleFilter(QSize srcSize, QSize destSize, qreal devicePixelRatio, ScaleFilter filter)

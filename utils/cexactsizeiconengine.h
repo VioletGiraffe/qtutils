@@ -31,6 +31,7 @@ public:
 		KeepSize, // Its pixels are logical pixels: enlarged by the screen's scale only
 	};
 
+	// scale: scaledImage() if empty.
 	// scaledCopy: scaledDownToFit() of the source, made on another thread for example. Used instead of `scale` for the first request of
 	// its size: maxSize must be the side of the painted square in screen pixels, rounded to the nearest.
 	explicit CExactSizeIconEngine(QImage source, SmallSource smallSource, ScaleFunction scale = {}, QImage scaledCopy = {});

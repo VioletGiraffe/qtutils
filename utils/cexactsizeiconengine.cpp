@@ -1,6 +1,7 @@
 #include "cexactsizeiconengine.h"
 
 #include "assert/advanced_assert.h"
+#include "utils/imagescaling.h"
 #include "utils/painterutils.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -14,15 +15,10 @@ RESTORE_COMPILER_WARNINGS
 
 #include <utility>
 
-[[nodiscard]] static QImage smoothScaled(const QImage& image, const QSize& targetSize)
-{
-	return image.scaled(targetSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-}
-
 CExactSizeIconEngine::CExactSizeIconEngine(QImage source, const SmallSource smallSource, ScaleFunction scale, QImage scaledCopy) :
 	_source{ std::move(source) },
 	_smallSource{ smallSource },
-	_scale{ scale ? std::move(scale) : ScaleFunction{ smoothScaled } },
+	_scale{ scale ? std::move(scale) : ScaleFunction{ scaledImage } },
 	_scaledCopy{ std::move(scaledCopy) }
 {
 	std::get<QImage>(_source).setDevicePixelRatio(1.0);
@@ -31,7 +27,7 @@ CExactSizeIconEngine::CExactSizeIconEngine(QImage source, const SmallSource smal
 CExactSizeIconEngine::CExactSizeIconEngine(QIcon source, const SmallSource smallSource) :
 	_source{ std::move(source) },
 	_smallSource{ smallSource },
-	_scale{ smoothScaled }
+	_scale{ scaledImage }
 {
 }
 
