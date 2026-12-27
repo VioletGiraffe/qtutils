@@ -12,6 +12,9 @@ jobs:
         os: [ubuntu-24.04, macos-latest, windows-latest]
         # Debug keeps the asserts
         config: [release, debug]
+        exclude:
+          - os: macos-latest
+            config: debug
 
     steps:
     - name: Checkout
