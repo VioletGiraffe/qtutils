@@ -33,6 +33,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | `mouseclickdetector/cmouseclickdetector.h` | Global or directly notified event filter that disambiguates single and double left-clicks per object and emits their positions. |
 | `widgets/cclickablelabel.h` | `QLabel` emitting single- and double-click signals with global positions. |
 | `widgets/clineedit.h` | `QLineEdit` with configurable queued select-all-on-focus behavior. |
+| `widgets/ccollapsiblesection.h` | Title row that shows and hides the widget below it. |
 | `widgets/clabelelided.h` | Label that paints elided text, in the middle unless told otherwise, and automatically shows the full text as a tooltip only when elided. |
 | `widgets/cplaintexteditwithlinenumbers.h` | `QPlainTextEdit` with a synchronized line-number gutter. |
 | `widgets/chighlightoverlay.h` | Frame and tint in the palette's accent colour over the whole of a parent widget, marking it as the target of something pending such as a hovering drag; transparent to the mouse. |

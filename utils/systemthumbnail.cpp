@@ -433,3 +433,12 @@ std::expected<QImage, QString> systemThumbnail(const QString& path, const int re
 	return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 #endif
+
+QImage systemThumbnailWithin(const QString& path, const int maxSize, const ThumbnailSource source, const std::atomic_bool* cancelled)
+{
+	const QImage image = systemThumbnail(path, maxSize, source, cancelled).value_or(QImage{});
+	if (image.width() <= maxSize && image.height() <= maxSize)
+		return image;
+
+	return image.scaled(maxSize, maxSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}

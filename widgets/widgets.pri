@@ -11,6 +11,7 @@ HEADERS += \
     $$PWD/findresult.h \
     $$PWD/searchinterfaces.h \
     $$PWD/cclickablelabel.h \
+    $$PWD/ccollapsiblesection.h \
     $$PWD/cplaintexteditwithlinenumbers.h \
     $$PWD/layouts/cflowlayout.h \
     $$PWD/widgetutils.h \
@@ -35,6 +36,7 @@ SOURCES += \
     $$PWD/findresult.cpp \
     $$PWD/searchinterfaces.cpp \
     $$PWD/cclickablelabel.cpp \
+    $$PWD/ccollapsiblesection.cpp \
     $$PWD/cplaintexteditwithlinenumbers.cpp \
     $$PWD/layouts/cflowlayout.cpp \
     $$PWD/widgetutils.cpp \
