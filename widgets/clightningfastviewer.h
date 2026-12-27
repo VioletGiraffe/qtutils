@@ -232,6 +232,16 @@ private:
 	void drawTextLine(QPainter& painter, const TextColors& colors, qsizetype lineIndex, int y);
 	[[nodiscard]] qsizetype textPosToOffset(const QPoint& pos) const;
 
+	// An offset in a line, and the display column it starts at
+	struct ColumnPosition
+	{
+		qsizetype offset;
+		qsizetype column;
+	};
+	// Where to start measuring a line's columns: the last checkpoint in it that isReached accepts, or the line's start.
+	// isReached(position) must hold up to some position in the line and for none after it.
+	template <typename IsReached>
+	[[nodiscard]] ColumnPosition measuringStart(qsizetype line, IsReached isReached) const;
 	// Offset in the line whose columns cover targetColumn, or the line's last offset when the column is past its end
 	[[nodiscard]] qsizetype offsetAtColumn(qsizetype line, qsizetype targetColumn) const;
 	// Display column at which 'offset' starts. 'line' must be the one containing it.
@@ -261,6 +271,8 @@ private:
 	std::vector<qsizetype> _lineOffsets;
 	// 1-based number of the logical line each visual line belongs to; one entry per visual line, no sentinel
 	std::vector<uint32_t> _logicalLineNumbers;
+	// Positions within the lines longer than columnCheckpointInterval, in order: finding a column there need not measure the line from its start.
+	std::vector<ColumnPosition> _columnCheckpoints;
 	qsizetype _logicalLineCount = 0; // Counted by setText: the label column's width follows it, and the wrap width follows that
 	qsizetype _maxLineColumns = 0;
 	qsizetype _wrappedForMaxColumns = -1; // Line width the index was built for; -1 while the index is stale

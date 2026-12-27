@@ -21,6 +21,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <tuple>
@@ -30,6 +31,8 @@ using GlyphSubstitution::isPrintableAscii;
 
 static constexpr char hexChars[] = "0123456789ABCDEF";
 static constexpr int autoScrollIntervalMs = 50;
+// Characters between the column checkpoints of a line
+static constexpr qsizetype columnCheckpointInterval = 4096;
 
 namespace Layout {
 	static constexpr int OFFSET_SUFFIX_CHARS = 1; // ":"
@@ -238,6 +241,7 @@ void CLightningFastViewerWidget::contentChanged()
 	_currentMatch.reset();
 	_lineOffsets.clear();
 	_logicalLineNumbers.clear();
+	_columnCheckpoints.clear();
 	_maxLineColumns = 0;
 	_wrappedForMaxColumns = -1;
 
@@ -801,15 +805,16 @@ CLightningFastViewerWidget::TextColors CLightningFastViewerWidget::textColors(co
 
 void CLightningFastViewerWidget::drawTextLine(QPainter& painter, const TextColors& colors, qsizetype lineIndex, int y)
 {
-	const qsizetype lineStart = _lineOffsets[lineIndex];
 	const qsizetype lineEnd = _lineOffsets[lineIndex + 1];
 	const qsizetype textLength = _text.size();
 	const QChar* const textChars = _text.constData(); // QString::operator[] is the detaching overload here
 
 	const int baseline = y + _fontMetrics.ascent();
 	const int originX = contentOriginX();
+	const qsizetype firstVisibleColumn = qMax(0, -originX / _charWidth);
 
-	qsizetype column = 0;
+	const ColumnPosition start = measuringStart(lineIndex, [firstVisibleColumn](const ColumnPosition& position) { return position.column <= firstVisibleColumn; });
+	qsizetype column = start.column;
 	qsizetype runStart = -1; // Offset where the pending run of literal ASCII begins; -1 when there is no pending run
 	qsizetype runColumn = 0;
 	Highlight runHighlight = Highlight::None;
@@ -838,7 +843,7 @@ void CLightningFastViewerWidget::drawTextLine(QPainter& painter, const TextColor
 
 	const int viewportWidth = viewport()->width();
 
-	for (qsizetype offset = lineStart; offset < lineEnd; ++offset)
+	for (qsizetype offset = start.offset; offset < lineEnd; ++offset)
 	{
 		if (originX + int(column) * _charWidth >= viewportWidth) // Columns only grow, so nothing past here is visible
 			break;
@@ -847,6 +852,12 @@ void CLightningFastViewerWidget::drawTextLine(QPainter& painter, const TextColor
 		const int columns = columnsForChar(ch, offset + 1 < textLength ? textChars[offset + 1] : QChar(), column);
 		if (columns == 0)
 			continue;
+
+		if (column + columns <= firstVisibleColumn)
+		{
+			column += columns;
+			continue;
+		}
 
 		const Highlight highlight = highlightAt(offset);
 
@@ -987,15 +998,30 @@ qsizetype CLightningFastViewerWidget::textPosToOffset(const QPoint& pos) const
 	return offsetAtColumn(line, qMax<qsizetype>(0, (pos.x() - contentOriginX()) / _charWidth));
 }
 
+template <typename IsReached>
+CLightningFastViewerWidget::ColumnPosition CLightningFastViewerWidget::measuringStart(qsizetype line, IsReached isReached) const
+{
+	const ColumnPosition lineStart{ .offset = _lineOffsets[line], .column = 0 };
+	const qsizetype lineEnd = _lineOffsets[line + 1];
+	if (lineEnd - lineStart.offset <= columnCheckpointInterval)
+		return lineStart;
+
+	const auto first = std::ranges::upper_bound(_columnCheckpoints, lineStart.offset, {}, &ColumnPosition::offset);
+	const auto firstPast = std::partition_point(first, _columnCheckpoints.end(), [&](const ColumnPosition& checkpoint) {
+		return checkpoint.offset < lineEnd && isReached(checkpoint);
+	});
+	return firstPast == first ? lineStart : *std::prev(firstPast);
+}
+
 qsizetype CLightningFastViewerWidget::offsetAtColumn(qsizetype line, qsizetype targetColumn) const
 {
-	const qsizetype lineStart = _lineOffsets[line];
 	const qsizetype lineEnd = _lineOffsets[line + 1];
 	const qsizetype textLength = _text.size();
 	const QChar* const chars = _text.constData();
 
-	qsizetype column = 0;
-	for (qsizetype offset = lineStart; offset < lineEnd; ++offset)
+	const ColumnPosition start = measuringStart(line, [targetColumn](const ColumnPosition& position) { return position.column <= targetColumn; });
+	qsizetype column = start.column;
+	for (qsizetype offset = start.offset; offset < lineEnd; ++offset)
 	{
 		const int columns = columnsForChar(chars[offset], offset + 1 < textLength ? chars[offset + 1] : QChar(), column);
 		if (columns == 0)
@@ -1015,8 +1041,9 @@ qsizetype CLightningFastViewerWidget::columnOfOffset(qsizetype line, qsizetype o
 	const qsizetype textLength = _text.size();
 	const QChar* const chars = _text.constData();
 
-	qsizetype column = 0;
-	for (qsizetype i = _lineOffsets[line]; i < offset; ++i)
+	const ColumnPosition start = measuringStart(line, [offset](const ColumnPosition& position) { return position.offset <= offset; });
+	qsizetype column = start.column;
+	for (qsizetype i = start.offset; i < offset; ++i)
 		column += columnsForChar(chars[i], i + 1 < textLength ? chars[i + 1] : QChar(), column);
 
 	return column;
@@ -1240,6 +1267,7 @@ void CLightningFastViewerWidget::rebuildLineIndexIfNeeded()
 	_wrappedForMaxColumns = maxColumns;
 	_lineOffsets.clear();
 	_logicalLineNumbers.clear();
+	_columnCheckpoints.clear();
 	_maxLineColumns = 0;
 
 	const qsizetype textLength = _text.length();
@@ -1309,6 +1337,14 @@ void CLightningFastViewerWidget::rebuildLineIndexIfNeeded()
 
 	// One number per visual line. endLine pushed one more when the text ends on a line break, the sentinel taking that line's place.
 	_logicalLineNumbers.resize(_lineOffsets.size() - 1);
+
+	// Not in the loop above: one more test per character there makes indexing 7-14% slower for every text
+	for (size_t line = 0; line + 1 < _lineOffsets.size(); ++line)
+	{
+		// Each checkpoint is measured from the one before it
+		for (qsizetype offset = _lineOffsets[line] + columnCheckpointInterval; offset < _lineOffsets[line + 1]; offset += columnCheckpointInterval)
+			_columnCheckpoints.push_back({ .offset = offset, .column = columnOfOffset(static_cast<qsizetype>(line), offset) });
+	}
 }
 
 void CLightningFastViewerWidget::updateFontMetrics()
