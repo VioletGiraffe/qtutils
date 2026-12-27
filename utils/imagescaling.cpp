@@ -9,6 +9,14 @@ void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, Scale
 	dest = (srcRect.isEmpty() ? source : source.copy(srcRect)).scaled(dest.size(), Qt::IgnoreAspectRatio, mode);
 }
 
+QImage scaledDownToFit(const QImage& image, const int maxSize)
+{
+	if (image.width() <= maxSize && image.height() <= maxSize)
+		return image;
+
+	return image.scaled(maxSize, maxSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
 ScaleFilter displayScaleFilter(QSize srcSize, QSize destSize, qreal devicePixelRatio, ScaleFilter filter)
 {
 	const qreal magnification = std::min(qreal(destSize.width()) / srcSize.width(), qreal(destSize.height()) / srcSize.height()) / devicePixelRatio;

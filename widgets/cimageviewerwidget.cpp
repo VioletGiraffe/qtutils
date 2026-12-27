@@ -1,5 +1,5 @@
 #include "cimageviewerwidget.h"
-#include "utils/ciconengineqimage.h"
+#include "utils/cexactsizeiconengine.h"
 #include "utils/painterutils.h"
 #include "assert/advanced_assert.h"
 
@@ -435,7 +435,7 @@ QIcon CImageViewerWidget::imageIcon() const
 		return dst;
 	};
 
-	return QIcon{ new CIconEngineQImage{_sourceImage, resizeImage} };
+	return QIcon{ new CExactSizeIconEngine{ _sourceImage, CExactSizeIconEngine::SmallSource::Enlarge, resizeImage } };
 }
 
 void CImageViewerWidget::setOverlayVisible(bool visible)

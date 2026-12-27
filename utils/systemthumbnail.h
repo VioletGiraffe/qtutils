@@ -23,6 +23,3 @@ RESTORE_COMPILER_WARNINGS
 //   CacheOrExtract also records, under the cache's fail/ folder, a file its thumbnailer fails on: no thumbnailer runs for it again until the file changes.
 //   A timeout or a cancel is not recorded.
 [[nodiscard]] std::expected<QImage, QString> systemThumbnail(const QString& path, int requestedSize, ThumbnailSource source, const std::atomic_bool* cancelled = nullptr);
-
-// As systemThumbnail(), but scaled down to fit in a square of maxSize pixels. Null if there is none.
-[[nodiscard]] QImage systemThumbnailWithin(const QString& path, int maxSize, ThumbnailSource source, const std::atomic_bool* cancelled = nullptr);

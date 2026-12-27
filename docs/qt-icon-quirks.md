@@ -16,6 +16,9 @@ Known `QIcon` and `QPixmap` traps with their remedies.
 - `QIcon::paint` draws the engine's pixmap into the target rect with the painter's own render hints. Engines may return
   a pixmap far larger than requested - Windows file icons arrive at 256 px for any request above 48 px - so without
   `QPainter::SmoothPixmapTransform` the downscale is nearest-neighbour and diagonals turn jagged.
+- Above a DPR of 1, `QIcon::paint` can resample an image that already has the exact size: it rounds the icon's size to
+  logical pixels first, and the image is scaled to fit the rounded size, then stretched. It enlarges an image with too few
+  pixels without smoothing (Qt 6.12.1). `CExactSizeIconEngine` renders the exact number of pixels and paints them 1:1.
 - Whether `QIcon::pixmap()` returns more pixels than requested depends on the engine (Qt 6.11.2):
   - Windows file icons (`QWindowsFileIconEngine`): a native image-list size, never scaled.
   - macOS file icons (`QAppleFileIconEngine`): the system renders the `NSImage` at the requested size.

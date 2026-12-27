@@ -37,6 +37,7 @@ mac*|linux*|freebsd{
 
 SOURCES += \
 	main.cpp \
+	exactsizeiconengine_test.cpp \
 	findmatchespopup_test.cpp \
 	historylist_test.cpp \
 	imagescaling_test.cpp \

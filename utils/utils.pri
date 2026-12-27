@@ -1,5 +1,5 @@
 HEADERS += \
-	$$PWD/ciconengineqimage.h \
+	$$PWD/cexactsizeiconengine.h \
 	$$PWD/desktopservices.h \
 	$$PWD/filemanager.h \
 	$$PWD/imagescaling.h \
@@ -10,7 +10,7 @@ HEADERS += \
 	$$PWD/systemthumbnail.h
 
 SOURCES += \
-	$$PWD/ciconengineqimage.cpp \
+	$$PWD/cexactsizeiconengine.cpp \
 	$$PWD/desktopservices.cpp \
 	$$PWD/filemanager.cpp \
 	$$PWD/imagescaling.cpp \

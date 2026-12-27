@@ -20,6 +20,9 @@ using ImageScaleFunction = std::function<void (QImage& dest, const QImage& sourc
 // An ImageScaleFunction through QImage::scaled: Qt::FastTransformation for NearestNeighbor, Qt::SmoothTransformation otherwise. Replaces dest.
 void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, ScaleFilter filter);
 
+// The image scaled down to fit in a square of maxSize pixels, with scaleWithQt()'s smooth filter; the image itself if it already fits
+[[nodiscard]] QImage scaledDownToFit(const QImage& image, int maxSize);
+
 // The filter for showing srcSize at destSize on a screen of devicePixelRatio: NearestNeighbor when magnifying 3x or more in logical
 // pixels on both axes, since the source pixels then show plainly; filter otherwise.
 [[nodiscard]] ScaleFilter displayScaleFilter(QSize srcSize, QSize destSize, qreal devicePixelRatio, ScaleFilter filter = ScaleFilter::Auto);
