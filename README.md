@@ -101,6 +101,7 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 | `qtcore_helpers/rowselection.hpp` | Reads and replaces an item view's selection of whole rows in near-linear time, with one `selectionChanged` signal, where `QItemSelectionModel` takes time quadratic in the number of selected ranges. |
 | `qtcore_helpers/xdgkeyfile.hpp` | Reads the key files of freedesktop.org's Desktop Entry Specification (desktop entries, `mimeapps.list`, thumbnailer entries) into groups of raw values; unescapes string, list and localized values. |
 | `std_helpers/qt_container_helpers.hpp` | Copying/moving conversion from Qt containers to `std::vector`, typed conversion, and conversion from simple standard containers to Qt containers. |
+| `text/markdownimport.h` | Markdown into a `QTextDocument` without losing the text after an unclosed HTML tag, which Qt's import drops |
 | `text/markdownwriter.h` | HTML to GitHub-flavored Markdown through `QTextDocument`, without line wrapping and with minimal escaping, for a supported subset of content; the result is checked by parsing it back. The rest goes to `QTextDocument::toMarkdown()`. |
 | `windows/windowsutils.h` | Windows-only conversion of a `QString` path to a normalized null-terminated wide-character array, adding the extended-length prefix to drive-absolute paths. |
 

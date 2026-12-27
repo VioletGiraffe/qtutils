@@ -43,6 +43,7 @@ SOURCES += \
 	imagescaling_test.cpp \
 	lightningfastviewercolumns_test.cpp \
 	lightningfastviewersearch_test.cpp \
+	markdownimport_test.cpp \
 	markdownwriter_test.cpp \
 	naturalsort_test.cpp \
 	rowselection_test.cpp \
