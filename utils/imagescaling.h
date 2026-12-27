@@ -21,12 +21,15 @@ using ImageScaleFunction = std::function<void (QImage& dest, const QImage& sourc
 // An ImageScaleFunction through QImage::scaled: Qt::FastTransformation for NearestNeighbor, Qt::SmoothTransformation otherwise. Replaces dest.
 void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, ScaleFilter filter);
 
+// Area if destSize is smaller than srcSize on either axis, otherwise Auto
+[[nodiscard]] ScaleFilter areaFilterIfShrinking(QSize srcSize, QSize destSize) noexcept;
+
 // The scaler for scaledImage(), scaledDownToFit() and CExactSizeIconEngine; scaleWithQt() until this is called, or if scaler is empty.
 // Must be called before another thread scales images, and scaler must be thread-safe.
 // Each binary that links this library has its own: a plugin does not get the application's.
 void setApplicationImageScaler(ImageScaleFunction scaler);
 
-// The image scaled to targetSize by the application's scaler: with Area to shrink, with Auto to enlarge. The image itself if it has that size.
+// The image scaled to targetSize by the application's scaler with areaFilterIfShrinking()'s filter. The image itself if it has that size.
 // The device pixel ratio and color space of the result are undefined.
 [[nodiscard]] QImage scaledImage(const QImage& image, const QSize& targetSize);
 

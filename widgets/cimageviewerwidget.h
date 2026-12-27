@@ -74,7 +74,7 @@ public:
 public:
 	// dest arrives in the source's format, premultiplied if that has straight alpha. Without a scaler, every scale goes through scaleWithQt().
 	// The widget requests:
-	//   NearestNeighbor or Auto - for the view, as displayScaleFilter() picks
+	//   NearestNeighbor or Auto - for the view, as displayScaleFilter() picks; Area in place of Auto to shrink an animation's frames
 	//   Area - for imageIcon() and the navigator
 	void setImageScaler(ImageScaleFunction scaler) noexcept;
 	// Without one, images are shown unconverted. sourceImage() keeps the original colors either way.

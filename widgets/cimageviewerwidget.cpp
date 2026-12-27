@@ -802,7 +802,10 @@ void CImageViewerWidget::paintEvent(QPaintEvent*)
 	};
 
 	const qreal dpr = devicePixelRatioF();
-	const ScaleFilter filter = displayScaleFilter(sourceRect.size(), bufferPx, dpr);
+	// Not isAnimated(), which is true for a single-frame GIF at first: its filter would change while it is on screen
+	const bool hasSeveralFrames = _animation && _animation->frameCount > 1;
+	const ScaleFilter filter = displayScaleFilter(sourceRect.size(), bufferPx, dpr,
+		hasSeveralFrames ? areaFilterIfShrinking(sourceRect.size(), bufferPx) : ScaleFilter::Auto);
 	// The filter is keyed: it depends on the device pixel ratio, which neither the crop nor the buffer size reflects.
 	const size_t newCacheKey = qHashMulti(4 /* true random seed, chosen by a fair dice throw */, sourceRect, bufferPx, filter);
 	if (newCacheKey != _cacheKey)

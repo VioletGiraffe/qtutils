@@ -41,6 +41,7 @@ SOURCES += \
 	findmatchespopup_test.cpp \
 	historylist_test.cpp \
 	imagescaling_test.cpp \
+	imageviewerwidget_test.cpp \
 	lightningfastviewercolumns_test.cpp \
 	lightningfastviewersearch_test.cpp \
 	markdownimport_test.cpp \

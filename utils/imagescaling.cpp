@@ -12,6 +12,11 @@ void scaleWithQt(QImage& dest, const QImage& source, const QRect& srcRect, Scale
 	dest = (srcRect.isEmpty() ? source : source.copy(srcRect)).scaled(dest.size(), Qt::IgnoreAspectRatio, mode);
 }
 
+ScaleFilter areaFilterIfShrinking(QSize srcSize, QSize destSize) noexcept
+{
+	return destSize.width() < srcSize.width() || destSize.height() < srcSize.height() ? ScaleFilter::Area : ScaleFilter::Auto;
+}
+
 void setApplicationImageScaler(ImageScaleFunction scaler)
 {
 	g_applicationImageScaler = scaler ? std::move(scaler) : ImageScaleFunction{ scaleWithQt };
@@ -22,9 +27,8 @@ QImage scaledImage(const QImage& image, const QSize& targetSize)
 	if (image.size() == targetSize)
 		return image;
 
-	const bool shrinks = targetSize.width() < image.width() || targetSize.height() < image.height();
 	QImage scaled{ targetSize, image.format() };
-	g_applicationImageScaler(scaled, image, QRect{}, shrinks ? ScaleFilter::Area : ScaleFilter::Auto);
+	g_applicationImageScaler(scaled, image, QRect{}, areaFilterIfShrinking(image.size(), targetSize));
 	return scaled;
 }
 
