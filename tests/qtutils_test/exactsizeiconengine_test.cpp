@@ -187,6 +187,29 @@ TEST_CASE("Exact size icon: the best of an icon's own sizes is used", "[exactsiz
 	CHECK(painted(icon, 128, 2.0) == large);
 }
 
+TEST_CASE("Exact size icon: the held bytes cover the source and the unused scaled copy and the latest two renders", "[exactsizeicon]")
+{
+	const auto render = [](CExactSizeIconEngine& engine, const int extent) {
+		CHECK(!engine.scaledPixmap({ extent, extent }, QIcon::Normal, QIcon::Off, 1.0).isNull());
+	};
+	static constexpr auto bytes = [](const qsizetype extent) { return extent * extent * 4; };
+
+	const QImage original = noise({ 256, 256 });
+	CExactSizeIconEngine engine{ original, SmallSource::KeepSize, {}, smoothScaled(original, { 64, 64 }) };
+	CHECK(engine.heldImageBytes() == bytes(256) + bytes(64));
+	render(engine, 96);
+	CHECK(engine.heldImageBytes() == bytes(256) + bytes(64) + bytes(96));
+	render(engine, 64); // Uses up the scaled copy
+	CHECK(engine.heldImageBytes() == bytes(256) + bytes(96) + bytes(64));
+	render(engine, 128);
+	CHECK(engine.heldImageBytes() == bytes(256) + bytes(64) + bytes(128));
+
+	CExactSizeIconEngine wrapped{ QIcon{ QPixmap::fromImage(original) }, SmallSource::KeepSize };
+	CHECK(wrapped.heldImageBytes() == 0);
+	render(wrapped, 64);
+	CHECK(wrapped.heldImageBytes() == bytes(64));
+}
+
 TEST_CASE("Exact size icon: null without a source", "[exactsizeicon]")
 {
 	CHECK(QIcon{ new CExactSizeIconEngine{ QImage{}, SmallSource::KeepSize } }.isNull());

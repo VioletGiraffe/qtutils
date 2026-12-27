@@ -100,6 +100,16 @@ void CExactSizeIconEngine::paint(QPainter* painter, const QRect& rect, QIcon::Mo
 	painter->drawPixmap(snappedToDevicePixel(*painter, rect.topLeft()), scaledPixmap(rect.size(), mode, state, dpr));
 }
 
+qsizetype CExactSizeIconEngine::heldImageBytes() const
+{
+	const QImage* const sourceImage = std::get_if<QImage>(&_source);
+	qsizetype bytes = (sourceImage ? sourceImage->sizeInBytes() : 0) + _scaledCopy.sizeInBytes();
+	for (const Render& render : _latestRenders)
+		bytes += qsizetype{ render.pixmap.width() } * render.pixmap.height() * render.pixmap.depth() / 8;
+
+	return bytes;
+}
+
 QImage CExactSizeIconEngine::renderFitted(const QSize& size, const qreal scale, const QSize& targetSize)
 {
 	QImage image;

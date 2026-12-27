@@ -49,6 +49,9 @@ public:
 
 	void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override;
 
+	// The source image, the scaled copy and the renders kept. Grows as the icon is shown. The images inside a source QIcon are not counted.
+	[[nodiscard]] qsizetype heldImageBytes() const;
+
 private:
 	// targetSize: `size` in screen pixels
 	[[nodiscard]] QImage renderFitted(const QSize& size, qreal scale, const QSize& targetSize);
