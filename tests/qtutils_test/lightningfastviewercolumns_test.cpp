@@ -8,6 +8,8 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
+#include <QFont>
+#include <QFontMetricsF>
 #include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -16,6 +18,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QString>
 RESTORE_COMPILER_WARNINGS
 
+#include <cmath>
 #include <random>
 #include <vector>
 
@@ -70,13 +73,30 @@ static QString textWithLongLines(std::mt19937& random)
 	return text + mixedText(15'000, random);
 }
 
+// The viewer's columns are whole pixels wide. In this font a character is not, so text that ignores the columns visibly leaves them.
+static QFont fontWithFractionalCharWidth()
+{
+	QFont font = CLightningFastViewerWidget::preferredFixedFont(QApplication::font());
+	font.setHintingPreference(QFont::PreferNoHinting); // Hinting may round the width
+	for (int pointSize = 9; pointSize <= 16; ++pointSize)
+	{
+		font.setPointSize(pointSize);
+		const double width = QFontMetricsF{ font }.horizontalAdvance(u'0');
+		if (std::abs(width - std::round(width)) > 0.2)
+			return font;
+	}
+	FAIL("No size of the font has a fractional character width: " << font.family());
+	return font;
+}
+
 static void layOutWithoutWrapping(CLightningFastViewerWidget& viewer, const QString& text)
 {
+	viewer.setFont(fontWithFractionalCharWidth());
 	viewer.setTabWidth(tabWidth);
 	viewer.setWordWrap(false);
 	viewer.setText(text);
 	viewer.resize(600, 400);
-	viewer.grab(); // Delivers the resize. Not show(): the viewer then asserts a fixed-pitch font, and Qt's offscreen platform finds none on Windows.
+	viewer.grab(); // Delivers the resize
 }
 
 static int charWidth(const CLightningFastViewerWidget& viewer)
@@ -170,7 +190,9 @@ TEST_CASE("Text far to the right is drawn as it is near the start of the line", 
 		const int width = charWidth(viewer);
 		scrollBar->setValue((static_cast<int>(prefixSize) - shift) * width);
 		const int contentLeft = viewer.viewport()->width() - scrollBar->pageStep();
-		return viewer.viewport()->grab({ contentLeft + shift * width, 0, scrollBar->pageStep() - shiftedBy * width, viewer.viewport()->height() }).toImage();
+		// Ends a column before the view does: a letter may reach into the column before it, and the one past the view is not drawn
+		const int comparedWidth = scrollBar->pageStep() - (shiftedBy + 1) * width;
+		return viewer.viewport()->grab({ contentLeft + shift * width, 0, comparedWidth, viewer.viewport()->height() }).toImage();
 	};
 
 	const QString tail = QStringLiteral("abcdefgh") + mixedText(1000, random); // Letters first: a tab would hide that something is missing at the left edge
@@ -179,4 +201,24 @@ TEST_CASE("Text far to the right is drawn as it is near the start of the line", 
 	CHECK(drawnAfterPrefix(checkpointInterval, tail) == nearStart);
 	CHECK(drawnAfterPrefix(40'000, tail) == nearStart);
 	CHECK(drawnAfterPrefix(40'000, tail, shiftedBy) == nearStart);
+}
+
+TEST_CASE("A highlight does not move the text after it", "[lightningviewer][columns]")
+{
+	QString text;
+	for (int i = 0; i < 100; ++i)
+		text += QChar(char16_t(u'a' + i % 26));
+
+	// Columns 40 to 60
+	const auto drawnWithMatchAt = [&text](qsizetype offset) {
+		CLightningFastViewerWidget viewer;
+		layOutWithoutWrapping(viewer, text);
+		viewer.selectMatch({ offset, 5 });
+		const int contentLeft = viewer.viewport()->width() - viewer.horizontalScrollBar()->pageStep();
+		const int width = charWidth(viewer);
+		return viewer.viewport()->grab({ contentLeft + 40 * width, 0, 20 * width, viewer.viewport()->height() }).toImage();
+	};
+
+	REQUIRE(drawnWithMatchAt(10) != drawnWithMatchAt(45)); // The text and the highlight are really drawn
+	CHECK(drawnWithMatchAt(10) == drawnWithMatchAt(30));
 }

@@ -11,6 +11,12 @@ Known traps of `QFontMetrics` and of `QTextDocument`'s HTML and Markdown convers
 - Only fonts with fractional advances are affected, so the symptom depends on the font and the exact string.
 - Remedy: size a rect that must hold text whole with `roundedUpTextWidth()` (`utils/painterutils.h`): the `QFontMetricsF`
   advance, rounded up.
+- A fixed-pitch font's character width can be fractional too, where hinting does not round it (seen on Linux, and on Windows at a 150%
+  display scale). Text drawn in one call then drifts off a grid of `horizontalAdvance()`-wide columns.
+- Remedy: paint with a font whose `QFont::AbsoluteSpacing` letter spacing is the column width minus the `QFontMetricsF` advance.
+  `horizontalAdvance(QChar)` leaves the letter spacing out.
+- The offscreen platform has no fonts on Windows and draws every character as a box, a whole number of pixels wide. A test of text
+  drawing needs `QFontDatabase::addApplicationFont()` there.
 
 ## Markdown export: `QTextDocument::toMarkdown()`
 

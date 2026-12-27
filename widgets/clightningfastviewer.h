@@ -8,6 +8,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QBrush>
 #include <QByteArray>
 #include <QDeadlineTimer>
+#include <QFont>
 #include <QFontMetrics>
 #include <QRegularExpression>
 #include <QTextDocument>
@@ -289,6 +290,7 @@ private:
 
 	GlyphSubstitution::Table _glyphs; // Rebuilt on every font change
 	QFontMetrics _fontMetrics;
+	QFont _paintFont; // font() with letter spacing that makes every character exactly _charWidth wide
 	Selection _selection;
 	std::optional<MatchCounting> _matchCounting; // Of the last pattern countMatches() was given, until the content changes
 	std::optional<MatchRange> _currentMatch; // The last find() result; currentMatch() drops it once the cursor moves off

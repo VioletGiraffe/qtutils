@@ -10,6 +10,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QFontDatabase>
 #include <QFontInfo>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
@@ -256,7 +257,7 @@ void CLightningFastViewerWidget::contentChanged()
 void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 {
 	QPainter painter(viewport());
-	painter.setFont(font());
+	painter.setFont(_paintFont);
 
 	const qsizetype firstLine = verticalScrollBar()->value();
 	const qsizetype lastLine = qMin(firstLine + visibleLines() + 2, totalLines());
@@ -1353,6 +1354,10 @@ void CLightningFastViewerWidget::updateFontMetrics()
 	_lineHeight = _fontMetrics.height();
 	_charWidth = _fontMetrics.horizontalAdvance('0');
 	assert_r(_lineHeight > 0 && _charWidth > 0);
+
+	// A character's exact width can be fractional: a long run drawn at that width would drift off the columns
+	_paintFont = font();
+	_paintFont.setLetterSpacing(QFont::AbsoluteSpacing, _charWidth - QFontMetricsF{ font() }.horizontalAdvance(u'0'));
 
 	_glyphs = GlyphSubstitution::buildTable(_fontMetrics, _charWidth);
 	_charColumns.clear();
