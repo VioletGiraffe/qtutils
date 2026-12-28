@@ -30,3 +30,10 @@ Known `QIcon` and `QPixmap` traps with their remedies.
 - `SmoothPixmapTransform` is bilinear: 2x2 source pixels per destination pixel, so below 0.5x it skips source pixels
   and still aliases. For quality, downscale once with an area-averaging scaler (`QImage::scaled` with
   `Qt::SmoothTransformation`) and draw the result unscaled.
+
+## Windows tray
+
+`QSystemTrayIcon` gives Windows an icon that is too large when the scaling is above 100% (Qt 6.12.1). `QWindowsSystemTrayIcon::createIcon()` takes the
+small icon size, which is already in screen pixels, and `QIcon::pixmap(size)` multiplies it by the device pixel ratio again: 25 px instead of 20
+at 125%. Set an icon with a single frame of the right size, `icon.pixmap(QSize(size, size), 1.0)`: `QIcon` never enlarges a frame, so
+exactly that one is passed on.

@@ -1,5 +1,6 @@
 # Renders a square SVG into a Windows .ico, a macOS .icns or a Linux .png, each size from the SVG itself so no frame is resampled from another.
-# Requires Pillow and resvg-py. Run: python svg_to_icons.py <input.svg> <output.ico|output.icns|output.png>
+# An .ico can take its smallest frames from a second, simplified SVG.
+# Requires Pillow and resvg-py. Run: python svg_to_icons.py <input.svg> <output.ico|output.icns|output.png>, or <input.svg> <output.ico> <small.svg>
 
 import base64
 import io
@@ -10,7 +11,7 @@ from pathlib import Path
 import resvg_py
 from PIL import Image
 
-USAGE = 'Usage: python svg_to_icons.py <input.svg> <output.ico|output.icns|output.png>'
+USAGE = 'Usage: python svg_to_icons.py <input.svg> <output.ico|output.icns|output.png>, or <input.svg> <output.ico> <small.svg>'
 
 # Windows icon sizes by scaling, per Microsoft's "Construct your Windows app's icon":
 #   context                        100%  125%  150%  200%  250%  300%  400%
@@ -20,6 +21,7 @@ USAGE = 'Usage: python svg_to_icons.py <input.svg> <output.ico|output.icns|outpu
 # Windows uses an exact size when present, else downscales the next larger one; 256 is the largest, so it never upscales.
 # 72, 80 and 96 are left to the 256 frame. 60 has a frame: Windows would otherwise downscale the 64 one for it.
 ICO_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 256]
+ICO_SMALL_MAX_SIZE = 20  # the frames up to this size are drawn from <small.svg>
 ICO_PNG_MIN_SIZE = 256  # smaller frames are stored as uncompressed BMP
 
 # ICNS entry types by pixel size, one per slot of a macOS icon set: an @2x type holds the same image as the 1x type of twice its point size.
@@ -133,13 +135,16 @@ def write_icns(path: Path, frames: dict[int, Image.Image]) -> None:
 
 
 def main() -> None:
-	if len(sys.argv) != 3:
+	if len(sys.argv) not in (3, 4):
 		sys.exit(USAGE)
 	output = Path(sys.argv[2])
+	if len(sys.argv) == 4 and output.suffix.lower() != '.ico':
+		sys.exit(USAGE)
 	svg = Path(sys.argv[1]).read_text(encoding='utf-8')
 	match output.suffix.lower():
 		case '.ico':
-			write_ico(output, [render(svg, size) for size in ICO_SIZES])
+			small_svg = Path(sys.argv[3]).read_text(encoding='utf-8') if len(sys.argv) == 4 else svg
+			write_ico(output, [render(small_svg if size <= ICO_SMALL_MAX_SIZE else svg, size) for size in ICO_SIZES])
 		case '.icns':
 			render(svg, 16)  # exits on a non-square SVG, which the grid's embedded image would letterbox
 			tile = on_macos_grid(svg)
