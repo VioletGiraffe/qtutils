@@ -9,6 +9,10 @@ Known `QImage` and `QImageReader` traps with their remedies.
   text from it.
 - A `QImageReader` given a file name that cannot be opened tries the name again with every image format's extension
   appended. Open the file first and give the reader the device.
+- An image read from a file named `*@2x.*` to `*@9x.*` gets that device pixel ratio (Qt 6.12.1, `QImageReader::read`),
+  also through `QImage(path)` or a `QFile` given as the device. `size()` still counts pixels, but `QPainter::drawImage()`
+  at a point draws an `@2x` image at half its size, and `scaled()` keeps the ratio. For a user's files, where the name has
+  no such meaning, call `setDevicePixelRatio(1)` after reading.
 
 ## Format queries
 
