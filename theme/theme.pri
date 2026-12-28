@@ -3,7 +3,7 @@
 QT += core-private
 
 # Consumer requirement, not propagated by the static lib: QT += svg in the app's .pro if it uses
-# CTintedSvgIconEngine (the qsvg plugin also renders QSS-referenced SVGs).
+# CTintedSvgIconEngine. SVGs in stylesheets need only the qsvg plugin at run time.
 HEADERS += \
     $$PWD/cbasepalette.h \
     $$PWD/colorutils.h \

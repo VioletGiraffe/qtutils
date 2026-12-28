@@ -20,12 +20,13 @@ RESTORE_COMPILER_WARNINGS
 // scaling one rasterization, and resolves its colour per render, so icons follow a live theme change
 // with no invalidation - hand it a provider that reads the active theme, not a snapshot colour.
 // Disabled icons use the palette's placeholder text colour at half opacity; other modes draw the provided colour.
+// checkedColor: for QIcon::On, the icon of a checked action or button. Without it these have the same colour as the others.
 class CTintedSvgIconEngine final : public QIconEngine
 {
 public:
 	using ColorProvider = std::function<QColor ()>;
 
-	CTintedSvgIconEngine(QString svgResource, ColorProvider color);
+	CTintedSvgIconEngine(QString svgResource, ColorProvider color, ColorProvider checkedColor = {});
 
 	[[nodiscard]] QIconEngine* clone() const override;
 	[[nodiscard]] QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override;
@@ -33,7 +34,7 @@ public:
 	void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override;
 
 private:
-	[[nodiscard]] QColor colorForMode(QIcon::Mode mode) const;
+	[[nodiscard]] QColor colorFor(QIcon::Mode mode, QIcon::State state) const;
 
 private:
 	struct CacheKey
@@ -49,7 +50,8 @@ private:
 
 	QString _resource;
 	ColorProvider _color;
+	ColorProvider _checkedColor; // May be empty
 	QHash<CacheKey, QPixmap> _cache;
 };
 
-[[nodiscard]] QIcon tintedSvgIcon(QString svgResource, CTintedSvgIconEngine::ColorProvider color);
+[[nodiscard]] QIcon tintedSvgIcon(QString svgResource, CTintedSvgIconEngine::ColorProvider color, CTintedSvgIconEngine::ColorProvider checkedColor = {});

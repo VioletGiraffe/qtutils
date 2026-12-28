@@ -34,19 +34,20 @@ QPixmap tintedSvgPixmap(const QString& svgResource, const QColor& color, QSize l
 	return pm;
 }
 
-CTintedSvgIconEngine::CTintedSvgIconEngine(QString svgResource, ColorProvider color) :
+CTintedSvgIconEngine::CTintedSvgIconEngine(QString svgResource, ColorProvider color, ColorProvider checkedColor) :
 	_resource{ std::move(svgResource) },
-	_color{ std::move(color) }
+	_color{ std::move(color) },
+	_checkedColor{ std::move(checkedColor) }
 {
 	assert_r(_color);
 }
 
 QIconEngine* CTintedSvgIconEngine::clone() const
 {
-	return new CTintedSvgIconEngine{ _resource, _color }; // the cache does not travel
+	return new CTintedSvgIconEngine{ _resource, _color, _checkedColor }; // the cache does not travel
 }
 
-QColor CTintedSvgIconEngine::colorForMode(QIcon::Mode mode) const
+QColor CTintedSvgIconEngine::colorFor(QIcon::Mode mode, QIcon::State state) const
 {
 	if (mode == QIcon::Disabled)
 	{
@@ -54,12 +55,12 @@ QColor CTintedSvgIconEngine::colorForMode(QIcon::Mode mode) const
 		c.setAlphaF(0.5f);
 		return c;
 	}
-	return _color();
+	return state == QIcon::On && _checkedColor ? _checkedColor() : _color();
 }
 
-QPixmap CTintedSvgIconEngine::scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State /*state*/, qreal scale)
+QPixmap CTintedSvgIconEngine::scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale)
 {
-	const QColor color = colorForMode(mode);
+	const QColor color = colorFor(mode, state);
 	const CacheKey key{ .physicalSize = (QSizeF{ size } * scale).toSize(), .tint = color.rgba() };
 	auto it = _cache.constFind(key);
 	if (it == _cache.constEnd())
@@ -78,7 +79,7 @@ void CTintedSvgIconEngine::paint(QPainter* painter, const QRect& rect, QIcon::Mo
 	painter->drawPixmap(rect, scaledPixmap(rect.size(), mode, state, scale));
 }
 
-QIcon tintedSvgIcon(QString svgResource, CTintedSvgIconEngine::ColorProvider color)
+QIcon tintedSvgIcon(QString svgResource, CTintedSvgIconEngine::ColorProvider color, CTintedSvgIconEngine::ColorProvider checkedColor)
 {
-	return QIcon{ new CTintedSvgIconEngine{ std::move(svgResource), std::move(color) } };
+	return QIcon{ new CTintedSvgIconEngine{ std::move(svgResource), std::move(color), std::move(checkedColor) } };
 }
