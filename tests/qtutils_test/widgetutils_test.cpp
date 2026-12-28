@@ -1,8 +1,8 @@
 #include "widgets/widgetutils.h"
+#include "qtcore_helpers/catch_qt.hpp"
 
 
 // Submodule includes
-#include "3rdparty/catch2/catch.hpp"
 #include "compiler/compiler_warnings_control.h"
 
 
