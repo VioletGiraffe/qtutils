@@ -5,6 +5,7 @@
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
 #include <QColorSpace>
+#include <QDropEvent>
 #include <QEvent>
 #include <QLayout>
 #include <QMainWindow>
@@ -106,6 +107,17 @@ void WidgetUtils::tagWindowsAsSrgb()
 	format.setColorSpace(QColorSpace::SRgb);
 	QSurfaceFormat::setDefaultFormat(format);
 #endif
+}
+
+void WidgetUtils::acceptDropAsCopy(QDropEvent* event)
+{
+	if (!event->possibleActions().testFlag(Qt::CopyAction))
+	{
+		event->ignore();
+		return;
+	}
+	event->setDropAction(Qt::CopyAction);
+	event->accept();
 }
 
 void* WidgetUtils::nativeOwnerWinId(const QWidget* widget)

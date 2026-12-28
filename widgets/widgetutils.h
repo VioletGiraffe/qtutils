@@ -10,6 +10,7 @@ RESTORE_COMPILER_WARNINGS
 #include <functional>
 #include <vector>
 
+class QDropEvent;
 class QLayout;
 class QMainWindow;
 class QObject;
@@ -59,6 +60,11 @@ namespace WidgetUtils
 	// On macOS, has the system convert every window from sRGB to the display: Qt's default is the display's own color space.
 	// Must run before the first window is created.
 	void tagWindowsAsSrgb();
+
+	// For the drag enter, drag move and drop events of a widget that only reads what is dropped.
+	// Accepts event as a copy, or ignores it when the source offers no copy.
+	// Never a move: a source such as Explorer deletes the originals after a drop that reports a move.
+	void acceptDropAsCopy(QDropEvent* event);
 
 	// The native handle of widget's top-level window, for native APIs needing an owner window. Deliberately not
 	// widget->winId(): on a child that call turns it (and by default its siblings) into native windows.
