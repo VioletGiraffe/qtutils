@@ -25,6 +25,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | `historylist/chistorylist.h` | Bounded, deduplicating generic history with cursor navigation, bulk assignment, endpoint queries, and iteration. |
 | `widgets/chistorycombobox.h` | Editable most-recent-first history combo box: the owner records entries, `maxCount()` caps them; Enter activation signaling, previous-item selection, optional editor clearing, optional sizing to the current text, and `QSettings` persistence. |
 | `logger/cloggerinterface.h`, `logger/cloggerinmemory.h` | Logger interface, per-type singleton accessor, and thread-safe bounded in-memory logger that snapshots its retained lines. |
+| `logger/scopedapplicationlog.h` | `ScopedApplicationLog`: keeps Qt messages and failed `AdvancedAssert` assertions in the in-memory log returned by `applicationLog()`, for `ReportBugDialog` to show. |
 
 ### Input and widgets
 

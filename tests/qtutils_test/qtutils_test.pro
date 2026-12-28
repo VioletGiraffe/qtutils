@@ -48,5 +48,6 @@ SOURCES += \
 	markdownwriter_test.cpp \
 	naturalsort_test.cpp \
 	rowselection_test.cpp \
+	scopedapplicationlog_test.cpp \
 	texteditsearch_test.cpp \
 	widgetutils_test.cpp
