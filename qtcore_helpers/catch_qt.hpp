@@ -15,6 +15,7 @@ DISABLE_COMPILER_WARNINGS
 
 #include <QByteArray>
 #include <QChar>
+#include <QSize>
 #include <QString>
 #include <QStringView>
 RESTORE_COMPILER_WARNINGS
@@ -48,6 +49,12 @@ inline std::ostream& operator<<(std::ostream& stream, const QByteArray& value)
 inline std::ostream& operator<<(std::ostream& stream, const QChar value)
 {
 	return stream << QString{ value }.toStdString();
+}
+
+// Assertions print QSize with this too: Catch2 falls back to operator<< for a type without a StringMaker specialization
+inline std::ostream& operator<<(std::ostream& stream, const QSize value)
+{
+	return stream << value.width() << 'x' << value.height();
 }
 
 QT_END_NAMESPACE
