@@ -51,6 +51,8 @@ struct FileSizeFormat
 [[nodiscard]] inline QString fileSizeToShortString(uint64_t size, int decimalPlaces);
 
 [[nodiscard]] inline QString secondsToTimeIntervalString(uint32_t secondsTotal);
+// Whole seconds, rounded down: "1:02:03", "12:34", "0:07"
+[[nodiscard]] inline QString millisecondsToClockString(int64_t ms);
 
 // The spaces inside each separator-delimited item become non-breaking: word wrap breaks lines only at the separators.
 // Text without the separator becomes one unbreakable item.
@@ -174,6 +176,15 @@ QString secondsToTimeIntervalString(uint32_t secondsTotal)
 	result += QString::number(seconds) % ' ' % QObject::tr("seconds");
 
 	return result;
+}
+
+QString millisecondsToClockString(int64_t ms)
+{
+	const int64_t secondsTotal = ms / 1000;
+	const int64_t hours = secondsTotal / 3600;
+	const int64_t minutes = secondsTotal / 60 % 60;
+	const QString seconds = QString::number(secondsTotal % 60).rightJustified(2, '0');
+	return hours > 0 ? QStringLiteral("%1:%2:%3").arg(hours).arg(minutes, 2, 10, QChar('0')).arg(seconds) : QStringLiteral("%1:%2").arg(minutes).arg(seconds);
 }
 
 QString wrappableOnlyAtSeparators(const QString& text, QStringView separator)

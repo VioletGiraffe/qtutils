@@ -34,3 +34,13 @@ TEST_CASE("fileSizeToShortString: the largest unit that fits as one letter", "[d
 	CHECK(fileSizeToShortString(12 * M + 348 * K, 0) == "12M");
 	CHECK(fileSizeToShortString(3 * G + 512 * M, 2) == "3.50G");
 }
+
+TEST_CASE("millisecondsToClockString: hours only when there are any", "[displayformatting]")
+{
+	CHECK(millisecondsToClockString(0) == "0:00");
+	CHECK(millisecondsToClockString(7999) == "0:07");
+	CHECK(millisecondsToClockString((12 * 60 + 34) * 1000) == "12:34");
+	CHECK(millisecondsToClockString(3599999) == "59:59");
+	CHECK(millisecondsToClockString(3600000) == "1:00:00");
+	CHECK(millisecondsToClockString((26 * 3600 + 2 * 60 + 3) * 1000) == "26:02:03");
+}
