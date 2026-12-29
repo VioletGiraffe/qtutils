@@ -8,7 +8,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 
 | Header | Facility |
 |---|---|
-| `appdialogs/caboutdialog.h` | About dialog populated from `QApplication` metadata, build date/time, Qt version, and optional application version/copyright values. `customContentLayout()` accepts application-specific widgets, placed between the version and copyright lines; `addAcknowledgements()` adds a list of third-party components there, with links and licenses. |
+| `appdialogs/caboutdialog.h` | About dialog populated from `QApplication` metadata, build date/time, and optional application version/copyright values. Shows the application's icon, on Windows the executable's if the application sets none. Credits Qt; `addAcknowledgements()` adds more third-party components to that list, with links and licenses. `customContentLayout()` accepts application-specific widgets, placed between the list and the copyright line. |
 | `dialogs/csimpleprogressdialog.h` | Cancellable progress dialog with configurable text/range and optional automatic show-on-progress and close-on-completion behavior. |
 | `dialogs/messagedialog.h` | Arbitrary-label question boxes returning the selected option index, and OK-only notices; either can carry long selectable details that scroll instead of growing off-screen. |
 | `appdialogs/csettingspage.h`, `appdialogs/csettingsdialog.h` | Abstract settings-page contract and a multi-page settings dialog that applies every page, announces the change through `CSettingsNotifier`, manages focus order, and offers an explicit wipe-and-exit button and shortcut. |
@@ -59,7 +59,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | `theme/cthemecontroller.h` | Persisted colour scheme preference (system, light or dark) and one theme name per polarity, in the application's own `QSettings` unless `setSettingsLocation` names another store; `selectedTheme()` resolves the stored name against the app's theme list; `selection()` and `setSelection()` save and restore the choices, for a dialog cancelled after applying them live; applies the polarity through `QStyleHints` and signals `themeChanged`. |
 | `theme/cstylesheettokens.h` | Values for the `@name@` placeholders of a stylesheet, with one token per `CBasePalette` field on request; expansion fails on a placeholder that has no token. |
 | `theme/colorutils.h` | Colour maths: sRGB mixing, WCAG luminance and contrast, readable text on a fill, a hue distinct from the palette's accents, a saturated colour reaching a target contrast against a background, OKLCH conversion and an OKLCH colour reaching a target contrast, and search-match fills built from these. |
-| `theme/csyntaxpalette.h` | Syntax highlighting colours derived from a `QPalette`: six hue families in two tiers of equal contrast, the keyword family in the accent's hue, the hues kept apart from each other, from red, and from a tinted text or background. |
+| `theme/csyntaxpalette.h` | Syntax highlighting colours derived from a `QPalette`: six hue families in two tiers of equal contrast, the keyword family in the accent's hue, the hues kept apart from each other, from red, and from a tinted text or background. Light and dark backgrounds have their own preferred hues, saturation and contrast. |
 | `theme/ctintedsvgiconengine.h` | Icons and pixmaps from monochrome SVGs, rendered per size and DPR in a colour read from a provider at each render, so icons follow a live theme change. |
 | `theme/cthemeiconhandler.h` | `themeicon:` virtual file scheme serving tinted copies of SVG resources, so stylesheet `url()`s can use theme-coloured glyphs; `themeIconUrl()` builds the URLs. Built on private Qt API. |
 | `theme/cstylefixups.h` | Startup-installed fixes for what QSS cannot do: rounded combo popups, hover on splitter handles, a wider push-button focus frame; each reads its parameters from a provider, so a theme change needs no reinstall. |
@@ -79,6 +79,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | `utils/resources.h` | Reads a Qt resource into `QByteArray` or `QString`. |
 | `utils/scoped_cursor.h` | `ScopedWaitCursor`: the application-wide wait cursor for the lifetime of a scope. |
 | `utils/systemthumbnail.h` | The thumbnail the system's file manager shows for a file, as a `QImage`, else the reason there is none: cpputils' on Windows and macOS. On Linux and FreeBSD, the freedesktop.org thumbnail cache, else the installed thumbnailer for the file's type, sandboxed by bubblewrap where it works, optionally storing its result in the cache, or recording its failure there. |
+| `widgets/wheelstepcounter.h` | `WheelStepCounter`: whole wheel steps from events of any resolution, for actions a wheel does in steps. |
 | `widgets/widgetutils.h` | Recursive layout visibility, main-window/hierarchy lookup, non-invasive native owner handles, screen selection, centered geometry, and widget centering helpers; a callback on a window's first activation after the user returns from another application; sRGB window tagging on macOS; accepting a drop as a copy, whatever modifier keys are held. |
 | `string/stringutils.h` | Computes the zero-based line number at a `QString` position. |
 
@@ -94,7 +95,7 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 | Header | Facility |
 |---|---|
 | `qtcore_helpers/catch_qt.hpp` | Catch2 with printers and `std::ostream` operators for `QString`, `QStringView`, `QLatin1StringView`, `QByteArray`, `QChar` and `QSize`; test sources that use Qt include it instead of `catch.hpp`. |
-| `qtcore_helpers/displayformatting.hpp` | Text for display: file sizes in IEC units, time intervals, the variant of a UI string for the platform built for, the system's name for the trash, and text that word wrap breaks only between its separator-delimited items. |
+| `qtcore_helpers/displayformatting.hpp` | Text for display: file sizes in IEC units, in full or as a short string with one-letter units, time intervals, the variant of a UI string for the platform built for, the system's name for the trash, and text that word wrap breaks only between its separator-delimited items. |
 | `qtcore_helpers/qdatetime_helpers.hpp` | Converts between `QDateTime` and Unix `time_t` seconds. |
 | `qtcore_helpers/qdebug_helpers.hpp` | `QDebug` output for `std::string` and hexadecimal `std::array` data. |
 | `qtcore_helpers/qstring_hash.hpp` | `QStringHash`: transparent, avalanching rapidhash of the UTF-16 data; with `std::equal_to<>`, a `QString`-keyed hash map finds keys by `QStringView`. |

@@ -122,8 +122,8 @@ void CHistoryComboBox::wheelEvent(QWheelEvent* e)
 		return;
 	}
 
-	if (const int delta = e->angleDelta().y(); delta != 0)
-		browseHistory(delta > 0 ? -1 : 1);
+	if (const int steps = _wheelSteps.stepsCompletedBy(*e); steps != 0)
+		browseHistory(steps > 0 ? -1 : 1);
 	e->accept();
 }
 

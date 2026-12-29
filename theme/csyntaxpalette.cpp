@@ -33,12 +33,22 @@ struct HuePreference
 	std::array<double, 8> rankedHues;
 };
 
-// Indexed by HuedFamily
-constexpr std::array<HuePreference, HuedFamilyCount> huePreferences{ {
+using HuePreferences = std::array<HuePreference, HuedFamilyCount>; // indexed by HuedFamily
+
+constexpr HuePreferences darkHuePreferences{ {
 	{ 5.0, { 145.0, 55.0, 100.0, 180.0, 205.0, 340.0, 300.0, 260.0 } },
 	{ 4.0, { 205.0, 180.0, 260.0, 300.0, 145.0, 100.0, 55.0, 340.0 } },
 	{ 3.0, { 300.0, 340.0, 55.0, 100.0, 260.0, 145.0, 180.0, 205.0 } },
 	{ 3.0, { 100.0, 260.0, 55.0, 145.0, 205.0, 180.0, 300.0, 340.0 } },
+	{ 2.0, { 340.0, 55.0, 300.0, 180.0, 100.0, 260.0, 145.0, 205.0 } },
+} };
+
+// Yellow and cyan are nearly grey where they are dark enough to read on a light background: orange, and a cyan closer to blue, come first
+constexpr HuePreferences lightHuePreferences{ {
+	{ 5.0, { 145.0, 55.0, 100.0, 180.0, 205.0, 340.0, 300.0, 260.0 } },
+	{ 4.0, { 230.0, 205.0, 180.0, 260.0, 300.0, 145.0, 100.0, 340.0 } },
+	{ 3.0, { 300.0, 340.0, 55.0, 100.0, 260.0, 145.0, 180.0, 205.0 } },
+	{ 3.0, { 50.0, 100.0, 260.0, 145.0, 205.0, 180.0, 300.0, 340.0 } },
 	{ 2.0, { 340.0, 55.0, 300.0, 180.0, 100.0, 260.0, 145.0, 205.0 } },
 } };
 
@@ -64,12 +74,12 @@ constexpr float alertBackgroundMix = 0.15f;
 
 struct PolarityLimits
 {
-	double minChroma, maxChroma;
+	double minChroma, maxChroma; // clamp the accent's chroma, which every family takes; a hue that cannot reach it at its contrast gets less
 	double minTokenContrast, maxTokenContrast;
 };
 
-constexpr PolarityLimits darkLimits{ 0.08, 0.15, 4.5, 8.0 };
-constexpr PolarityLimits lightLimits{ 0.09, 0.17, 4.5, 6.0 };
+constexpr PolarityLimits darkLimits{ 0.17, 0.21, 4.5, 6.0 };
+constexpr PolarityLimits lightLimits{ 0.25, 0.30, 4.5, 5.0 };
 
 struct AvoidedHue
 {
@@ -94,7 +104,7 @@ struct AvoidedHue
 class FamilyHueSearch
 {
 public:
-	FamilyHueSearch(double separation, double keywordHue, std::span<const AvoidedHue> avoided) :
+	FamilyHueSearch(const HuePreferences& preferences, double separation, double keywordHue, std::span<const AvoidedHue> avoided) :
 		_separation{ separation }
 	{
 		for (size_t family = 0; family < HuedFamilyCount; ++family)
@@ -102,7 +112,7 @@ public:
 			for (int hue = 0; hue < 360; hue += hueStep)
 			{
 				if (hueAllowed(hue, avoided) && hueDistance(hue, keywordHue) >= separation)
-					_candidates[family].emplace_back(familyCost(huePreferences[family], hue), hue);
+					_candidates[family].emplace_back(familyCost(preferences[family], hue), hue);
 			}
 			std::ranges::sort(_candidates[family]);
 		}
@@ -152,11 +162,11 @@ private:
 	double _bestCost = std::numeric_limits<double>::infinity();
 };
 
-[[nodiscard]] std::array<double, HuedFamilyCount> familyHues(double keywordHue, std::span<const AvoidedHue> avoided)
+[[nodiscard]] std::array<double, HuedFamilyCount> familyHues(const HuePreferences& preferences, double keywordHue, std::span<const AvoidedHue> avoided)
 {
 	for (const double separation : familySeparations)
 	{
-		const FamilyHueSearch search{ separation, keywordHue, avoided };
+		const FamilyHueSearch search{ preferences, separation, keywordHue, avoided };
 		if (search.found())
 			return search.hues();
 	}
@@ -196,7 +206,7 @@ CSyntaxPalette syntaxPaletteFor(const QPalette& palette)
 			 allowedFallback != keywordFallbackHues.end())
 		keywordHue = *allowedFallback;
 
-	const std::array<double, HuedFamilyCount> hues = familyHues(keywordHue, avoided);
+	const std::array<double, HuedFamilyCount> hues = familyHues(dark ? darkHuePreferences : lightHuePreferences, keywordHue, avoided);
 
 	const double chroma = std::clamp(accent.chroma, limits.minChroma, limits.maxChroma);
 	const double textContrast = ColorUtils::contrastRatio(text, background);

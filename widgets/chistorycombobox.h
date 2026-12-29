@@ -1,5 +1,7 @@
 #pragma once
 
+#include "wheelstepcounter.h"
+
 #include "compiler/compiler_warnings_control.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -48,4 +50,5 @@ private:
 private:
 	QString _settingsKey;
 	bool _bClearEditorOnItemActivation = false;
+	WheelStepCounter _wheelSteps;
 };
