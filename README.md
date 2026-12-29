@@ -85,7 +85,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 [`docs/qt-icon-quirks.md`](docs/qt-icon-quirks.md) lists known `QIcon` and `QPixmap` traps with their remedies,
 [`docs/qt-image-quirks.md`](docs/qt-image-quirks.md) those of `QImage` and `QImageReader`, and [`docs/qt-text-quirks.md`](docs/qt-text-quirks.md)
 those of `QFontMetrics` and of `QTextDocument`'s HTML and Markdown conversions, and [`docs/qt-io-quirks.md`](docs/qt-io-quirks.md)
-those of `QFile` and `QIODevice`.
+those of `QFile`, `QFileInfo` and `QIODevice`.
 
 ### Qt/std interoperation and small helpers
 
