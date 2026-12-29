@@ -38,6 +38,7 @@ mac*|linux*|freebsd{
 
 SOURCES += \
 	main.cpp \
+	aboutdialog_test.cpp \
 	exactsizeiconengine_test.cpp \
 	filemanager_test.cpp \
 	findmatchespopup_test.cpp \
