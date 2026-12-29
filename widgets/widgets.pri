@@ -14,6 +14,7 @@ HEADERS += \
     $$PWD/ccollapsiblesection.h \
     $$PWD/cplaintexteditwithlinenumbers.h \
     $$PWD/layouts/cflowlayout.h \
+    $$PWD/wheelstepcounter.h \
     $$PWD/widgetutils.h \
     $$PWD/chistorycombobox.h \
     $$PWD/layouts/coverlaylayout.h \

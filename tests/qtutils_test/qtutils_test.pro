@@ -54,4 +54,5 @@ SOURCES += \
 	rowselection_test.cpp \
 	scopedapplicationlog_test.cpp \
 	texteditsearch_test.cpp \
+	wheelstepcounter_test.cpp \
 	widgetutils_test.cpp

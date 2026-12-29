@@ -79,6 +79,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | `utils/resources.h` | Reads a Qt resource into `QByteArray` or `QString`. |
 | `utils/scoped_cursor.h` | `ScopedWaitCursor`: the application-wide wait cursor for the lifetime of a scope. |
 | `utils/systemthumbnail.h` | The thumbnail the system's file manager shows for a file, as a `QImage`, else the reason there is none: cpputils' on Windows and macOS. On Linux and FreeBSD, the freedesktop.org thumbnail cache, else the installed thumbnailer for the file's type, sandboxed by bubblewrap where it works, optionally storing its result in the cache, or recording its failure there. |
+| `widgets/wheelstepcounter.h` | `WheelStepCounter`: whole wheel steps from events of any resolution, for actions a wheel does in steps. |
 | `widgets/widgetutils.h` | Recursive layout visibility, main-window/hierarchy lookup, non-invasive native owner handles, screen selection, centered geometry, and widget centering helpers; a callback on a window's first activation after the user returns from another application; sRGB window tagging on macOS; accepting a drop as a copy, whatever modifier keys are held. |
 | `string/stringutils.h` | Computes the zero-based line number at a `QString` position. |
 
