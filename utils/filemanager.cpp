@@ -1,5 +1,6 @@
 #include "filemanager.h"
 #include "desktopservices.h"
+#include "dialogs/messagedialog.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QCoreApplication>
@@ -95,9 +96,13 @@ void revealInFileManagerInteractive(const QString& path, QWidget* dialogParent, 
 	if (revealInFileManager(path, links))
 		return;
 
+	const QString title = QObject::tr("File not found");
+	const QString message = QObject::tr("This file or folder no longer exists:\n%1").arg(QDir::toNativeSeparators(path));
 	const QString folderPath = QFileInfo{ path }.absolutePath();
-	if (!openFolderInFileManager(folderPath))
-		QMessageBox::warning(dialogParent, QObject::tr("Folder not found"), QObject::tr("This folder was not found:\n\n%1").arg(QDir::toNativeSeparators(folderPath)));
+	if (!QFileInfo{ folderPath }.isDir())
+		QMessageBox::warning(dialogParent, title, message);
+	else if (MessageDialog::question(dialogParent, title, message, { QObject::tr("Open Containing Folder") }, 0, true, QMessageBox::Warning))
+		openUrl(QUrl::fromLocalFile(folderPath));
 }
 
 QString revealInFileManagerActionText()

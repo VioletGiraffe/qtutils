@@ -3,6 +3,7 @@ CONFIG += console
 TARGET = qtutils_test
 
 QT = core gui widgets
+linux*|freebsd:QT += dbus # utils/filemanager.cpp
 
 include(../../config.pri)
 
@@ -38,6 +39,7 @@ mac*|linux*|freebsd{
 SOURCES += \
 	main.cpp \
 	exactsizeiconengine_test.cpp \
+	filemanager_test.cpp \
 	findmatchespopup_test.cpp \
 	historylist_test.cpp \
 	imagescaling_test.cpp \

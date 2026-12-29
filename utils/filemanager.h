@@ -21,8 +21,8 @@ enum class LinkHandling
 // and a failed one opens the containing folder instead.
 [[nodiscard]] bool revealInFileManager(const QString& path, LinkHandling links = LinkHandling::Follow);
 
-// revealInFileManager() for a menu action or a button: opens the containing folder if path no longer exists,
-// and shows a message if that folder does not exist either.
+// revealInFileManager() for a menu action or a button: if path no longer exists, a message says so and offers to open
+// the containing folder. Without that folder there is only the message.
 void revealInFileManagerInteractive(const QString& path, QWidget* dialogParent, LinkHandling links = LinkHandling::Follow);
 
 // Platform-native menu wording for revealInFileManager.
