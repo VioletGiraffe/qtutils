@@ -183,6 +183,12 @@ Under an application stylesheet, a `setFont()` lasts only until the widget's nex
 
 Put the font in the widget's own stylesheet instead: every repolish applies it again. `setFontThroughStyleSheet()` ([`theme/cstylefixups.h`](../theme/cstylefixups.h)) does that.
 
+A point size is rounded to a whole number of logical pixels, `setPointSizeF()` included:
+
+- Nearby point sizes can draw the same text: at 96 DPI, 8 pt and 8.5 pt are both 11 px.
+- The pixel size depends on the platform: 9 pt is 12 px on Windows and 9 px on macOS, whose DPI base is 72.
+- `QFont::setPixelSize()` states the size directly. The device pixel ratio still applies to it.
+
 ## Conventions
 
 Widely used declarations that quietly encode a look. Adopt or reject per app - they are reproduced here so the
