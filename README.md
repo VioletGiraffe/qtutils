@@ -72,7 +72,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 | Header | Facility |
 |---|---|
 | `utils/cexactsizeiconengine.h` | `QIconEngine` that renders each requested physical size directly from a source `QImage`, or from the best size of a source `QIcon`, and paints it without resampling. Preserves aspect ratio with transparent padding, enlarges a small source to the requested size or by the screen's scale only, keeps the latest two renders, and scales with the application's scaler (`utils/imagescaling.h`) or one of its own. |
-| `utils/filemanager.h` | Reveals an entry selected in the platform file manager, through a link or at the link itself, with the platform's menu wording; opens a folder's contents. Callers on Linux and FreeBSD need `QT += dbus`. |
+| `utils/filemanager.h` | Reveals an entry selected in the platform file manager, through a link or at the link itself, with the platform's menu wording and, on request, a message if neither the entry nor its folder exists; opens a folder's contents. Callers on Linux and FreeBSD need `QT += dbus`. |
 | `utils/imagescaling.h` | `ScaleFilter` and the injectable `ImageScaleFunction`; `scaleWithQt`, one through `QImage::scaled`; `displayScaleFilter`, nearest neighbor from 3x logical magnification on screen, the caller's filter below; `resizeForDisplay`, a scale with that filter; `areaFilterIfShrinking`, `Area` to shrink and `Auto` to enlarge; `setApplicationImageScaler`, the scaler for icons, `scaledImage` and `scaledDownToFit`, which fits an image that is too large into a square. |
 | `utils/naturalsorting/cnaturalsorterqcollator.h` | Locale-aware numeric `QStringView` ordering with case-sensitive and case-insensitive comparators, and one for map keys, backed by thread-local `QCollator`s. |
 | `utils/painterutils.h` | `snappedToDevicePixel`: the nearest logical point on a whole device pixel of a painter's surface. `roundedUpTextWidth`: the width of a rect that holds text whole. |
@@ -94,7 +94,7 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 | Header | Facility |
 |---|---|
 | `qtcore_helpers/catch_qt.hpp` | Catch2 with printers and `std::ostream` operators for `QString`, `QStringView`, `QLatin1StringView`, `QByteArray`, `QChar` and `QSize`; test sources that use Qt include it instead of `catch.hpp`. |
-| `qtcore_helpers/displayformatting.hpp` | Text for display: file sizes in IEC units, time intervals, the variant of a UI string for the platform built for, and text that word wrap breaks only between its separator-delimited items. |
+| `qtcore_helpers/displayformatting.hpp` | Text for display: file sizes in IEC units, time intervals, the variant of a UI string for the platform built for, the system's name for the trash, and text that word wrap breaks only between its separator-delimited items. |
 | `qtcore_helpers/qdatetime_helpers.hpp` | Converts between `QDateTime` and Unix `time_t` seconds. |
 | `qtcore_helpers/qdebug_helpers.hpp` | `QDebug` output for `std::string` and hexadecimal `std::array` data. |
 | `qtcore_helpers/qstring_hash.hpp` | `QStringHash`: transparent, avalanching rapidhash of the UTF-16 data; with `std::equal_to<>`, a `QString`-keyed hash map finds keys by `QStringView`. |

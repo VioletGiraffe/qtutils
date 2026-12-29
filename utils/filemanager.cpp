@@ -5,6 +5,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QObject>
 #include <QProcess>
 #include <QStringList>
@@ -87,6 +88,16 @@ bool revealInFileManager(const QString& path, const LinkHandling links)
 #endif
 
 	return true;
+}
+
+void revealInFileManagerInteractive(const QString& path, QWidget* dialogParent, const LinkHandling links)
+{
+	if (revealInFileManager(path, links))
+		return;
+
+	const QString folderPath = QFileInfo{ path }.absolutePath();
+	if (!openFolderInFileManager(folderPath))
+		QMessageBox::warning(dialogParent, QObject::tr("Folder not found"), QObject::tr("This folder was not found:\n\n%1").arg(QDir::toNativeSeparators(folderPath)));
 }
 
 QString revealInFileManagerActionText()

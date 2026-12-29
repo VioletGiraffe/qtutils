@@ -29,6 +29,13 @@ template <typename T>
 #endif
 }
 
+// Where QFile::moveToTrash() puts a file, named as the system's file manager shows it.
+// In a sentence it takes an article: "Move this file to the Trash?"
+[[nodiscard]] inline QString trashName()
+{
+	return textForPlatform(QObject::tr("Recycle Bin"), QObject::tr("Trash"), QObject::tr("Trash"));
+}
+
 struct FileSizeFormat
 {
 	char maxUnit = '\0'; // the largest unit allowed, by its first letter: 'B', 'K', 'M', ...
