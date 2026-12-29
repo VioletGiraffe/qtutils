@@ -11,6 +11,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QtGlobal>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
 #include <cctype>
 #include <iterator>
 #include <stdint.h>
@@ -46,6 +47,8 @@ struct FileSizeFormat
 
 // IEC units
 [[nodiscard]] inline QString fileSizeToString(uint64_t size, const FileSizeFormat& format = {});
+// For tight spaces: the largest unit that fits, as one letter without a space. "12.34M" for 12.34 MiB, "512B".
+[[nodiscard]] inline QString fileSizeToShortString(uint64_t size, int decimalPlaces);
 
 [[nodiscard]] inline QString secondsToTimeIntervalString(uint32_t secondsTotal);
 
@@ -85,68 +88,40 @@ QString fileSizeToString(uint64_t size, const FileSizeFormat& format)
 		return UINT64_MAX;
 	}();
 
-	// First pass: try to satisfy significantPlaces (if non-zero)
-	const Unit* chosen = nullptr;
-	if (format.significantPlaces > 0)
-	{
-		// iterate from smallest to largest unit
-		for (int i = std::size(units) - 1; i >= 0; --i)
+	const auto unitFor = [&](uint64_t bytes) -> const Unit& {
+		if (format.significantPlaces > 0)
 		{
-			const auto& u = units[i];
-
-			if (maxUnitSize < u.threshold)
-				continue;
-
-			if (u.threshold != 0ULL)
+			// The smallest unit that fits
+			for (int i = std::size(units) - 1; i >= 0; --i)
 			{
-				if (size < u.threshold)
+				const Unit& u = units[i];
+				if (u.threshold > maxUnitSize || bytes < u.threshold)
 					continue;
-			}
 
-			const uint64_t whole = (u.threshold == 0ULL) ? size : (size / u.threshold);
+				int digits = 1;
+				for (uint64_t whole = u.threshold == 0ULL ? bytes : bytes / u.threshold; whole >= 10; whole /= 10, ++digits) {}
 
-			int digits = 1;
-			for (uint64_t tmp = whole; tmp >= 10; tmp /= 10, ++digits) {}
-
-			if (digits <= format.significantPlaces)
-			{
-				chosen = &u;
-				break; // smallest unit that fits
+				if (digits <= format.significantPlaces)
+					return u;
 			}
 		}
-	}
 
-	// Fallback: only use the unit threshold if none was chosen above (or significantPlaces == 0)
-	if (!chosen)
-	{
-		for (const auto& u : units)
-		{
-			if (maxUnitSize < u.threshold)
-				continue;
-			if (u.threshold == 0ULL || size >= u.threshold)
-			{
-				chosen = &u;
-				break;
-			}
-		}
-	}
+		// The largest unit; bytes at the latest
+		return *std::ranges::find_if(units, [&](const Unit& u) { return u.threshold <= maxUnitSize && bytes >= u.threshold; });
+	};
+	const auto valueIn = [&](const Unit& u) {
+		return u.threshold == 0ULL ? QString::number(size)
+			: QString::number(static_cast<double>(size) / static_cast<double>(u.threshold), 'f', format.decimalPlaces);
+	};
 
-	// Safety: if still not chosen (shouldn't happen), use bytes
-	if (!chosen)
+	const Unit* chosen = &unitFor(size);
+	QString numeric = valueIn(*chosen);
+	// Rounding up can reach a value that belongs in the next unit: 1023.999 KiB is "1.00 MiB", not "1024.00 KiB"
+	const double roundedSize = numeric.toDouble() * static_cast<double>(chosen->threshold);
+	if (roundedSize > static_cast<double>(size) && roundedSize < 0x1p64)
 	{
-		chosen = &units[6]; // bytes entry
-	}
-
-	// Build numeric string separately so we can insert the separator into the whole part only
-	QString numeric;
-	if (chosen->threshold == 0ULL)
-	{
-		numeric = QString::number(size);
-	}
-	else
-	{
-		double n = static_cast<double>(size) / static_cast<double>(chosen->threshold);
-		numeric = QString::number(n, 'f', format.decimalPlaces);
+		chosen = &unitFor(static_cast<uint64_t>(roundedSize));
+		numeric = valueIn(*chosen);
 	}
 
 	// Insert thousands separator into whole part only
@@ -169,6 +144,11 @@ QString fileSizeToString(uint64_t size, const FileSizeFormat& format)
 	}
 
 	return result;
+}
+
+QString fileSizeToShortString(uint64_t size, int decimalPlaces)
+{
+	return fileSizeToString(size, { .significantPlaces = 0, .decimalPlaces = decimalPlaces }).remove(' ').remove(QStringLiteral("iB"));
 }
 
 QString secondsToTimeIntervalString(uint32_t secondsTotal)
