@@ -223,7 +223,7 @@ CSyntaxPalette syntaxPaletteFor(const QPalette& palette)
 		};
 	};
 
-	const QColor error = defaultErrorText(background, text);
+	const QColor error = defaultErrorText(background);
 	return {
 		.text = text,
 		.keyword = family(keywordHue),

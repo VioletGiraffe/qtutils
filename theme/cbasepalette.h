@@ -42,8 +42,9 @@ struct CBasePalette
 // so resolving an already-resolved palette is harmless.
 [[nodiscard]] CBasePalette resolvedPalette(CBasePalette authored);
 
-// The errorText resolvedPalette() derives for this surface and text
-[[nodiscard]] QColor defaultErrorText(const QColor& surface, const QColor& text);
+// The errorText resolvedPalette() derives for this surface: a red of one hue, at the lightness that keeps a set contrast with the surface.
+// A mid-tone surface leaves no room for a vivid red: it pales as the surface nears mid-grey, and ends at white or near-black there.
+[[nodiscard]] QColor defaultErrorText(const QColor& surface);
 
 // Maps the palette onto QPalette roles so stock controls and native fallbacks follow the theme.
 // The palette must be resolved.

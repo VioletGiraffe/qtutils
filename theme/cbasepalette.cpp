@@ -34,16 +34,20 @@ CBasePalette resolvedPalette(CBasePalette p)
 	}
 
 	if (!p.errorText.isValid())
-		p.errorText = defaultErrorText(p.surface, p.text);
+		p.errorText = defaultErrorText(p.surface);
 
 	return p;
 }
 
-QColor defaultErrorText(const QColor& surface, const QColor& text)
+QColor defaultErrorText(const QColor& surface)
 {
-	// Fixed per polarity, never drawn toward the accent: an error must read as red in every theme.
-	const bool dark = ColorUtils::relativeLuminance(text) > ColorUtils::relativeLuminance(surface);
-	return dark ? QColor{ 0xe5, 0x73, 0x6b } : QColor{ 0xc0, 0x39, 0x2b };
+	// One hue and chroma, those of #e03030, never drawn toward the accent: an error must read as red in every theme.
+	static constexpr double chroma = 0.21, hue = 27;
+	// The contrast targets were picked by eye, one per polarity: the WCAG ratio does not rank reds the way they read
+	static constexpr double contrastOnLight = 4.5, contrastOnDark = 5.2;
+
+	const bool darkSurface = ColorUtils::contrastRatio(surface, Qt::white) > ColorUtils::contrastRatio(surface, Qt::black);
+	return ColorUtils::oklchColorWithContrast(chroma, hue, surface, darkSurface ? contrastOnDark : contrastOnLight);
 }
 
 QPalette qtPaletteFor(const CBasePalette& p)
