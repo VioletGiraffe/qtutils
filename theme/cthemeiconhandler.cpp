@@ -81,11 +81,17 @@ std::unique_ptr<QAbstractFileEngine> CThemeIconHandler::create(const QString& fi
 	const qsizetype dash = nameAndTint.lastIndexOf(QLatin1Char('-'));
 	assert_and_return_r(dash > 0, nullptr);
 
+	// Not an error: Qt looks for variants of an icon's file, such as check-3b8fe0@2x.svg, and none exists here
+	const auto tint = nameAndTint.sliced(dash + 1);
+	const auto isHexDigit = [](QChar c) { return (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'f') || (c >= u'A' && c <= u'F'); };
+	if (tint.size() != 6 || !std::all_of(tint.begin(), tint.end(), isHexDigit))
+		return nullptr;
+
 	QFile source{ _sourcePrefix + QLatin1Char('/') + nameAndTint.first(dash).toString() + QLatin1String(".svg") };
 	assert_and_return_r(source.open(QIODevice::ReadOnly), nullptr); // the stylesheet names an icon that does not exist
 
 	QByteArray svg = source.readAll();
-	svg.replace("currentColor", QStringLiteral("#%1").arg(nameAndTint.sliced(dash + 1)).toLatin1());
+	svg.replace("currentColor", QStringLiteral("#%1").arg(tint).toLatin1());
 	return std::make_unique<MemoryFileEngine>(std::move(svg), fileName);
 }
 
