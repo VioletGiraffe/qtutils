@@ -7,6 +7,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QComboBox>
 #include <QEvent>
 #include <QFont>
+#include <QHeaderView>
 #include <QPainter>
 #include <QPen>
 #include <QPushButton>
@@ -16,6 +17,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QWidget>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -103,6 +105,38 @@ int CTextCursorHidingStyle::pixelMetric(const PixelMetric metric, const QStyleOp
 		return 0;
 
 	return QProxyStyle::pixelMetric(metric, option, widget);
+}
+
+void CHeaderSortMarkStyle::drawControl(const ControlElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const
+{
+	const auto* titleOption = element == CE_HeaderLabel ? qstyleoption_cast<const QStyleOptionHeader*>(option) : nullptr;
+	const auto* header = qobject_cast<const QHeaderView*>(widget);
+	if (!titleOption || !header || titleOption->orientation != Qt::Horizontal || titleOption->sortIndicator == QStyleOptionHeader::None)
+	{
+		QProxyStyle::drawControl(element, option, painter, widget);
+		return;
+	}
+
+	// The option holds only the title's rectangle, so the overlap is computed on the same section laid out at the origin.
+	// Not at its place in the header: a section being dragged is painted elsewhere.
+	QStyleOptionHeader section{ *titleOption };
+	section.rect = QRect{ 0, 0, header->sectionSize(titleOption->section), header->height() };
+	const QRect title = header->style()->subElementRect(SE_HeaderLabel, &section, header);
+	const QRect mark = header->style()->subElementRect(SE_HeaderArrow, &section, header);
+	const int gap = header->style()->pixelMetric(PM_HeaderMargin, &section, header);
+
+	// QStyleOptionHeaderV2, if it is one, carries the elision
+	QStyleOptionHeaderV2 shortened;
+	if (const auto* optionV2 = qstyleoption_cast<const QStyleOptionHeaderV2*>(option))
+		shortened = *optionV2;
+	else
+		static_cast<QStyleOptionHeader&>(shortened) = *titleOption;
+
+	if (titleOption->direction == Qt::LeftToRight)
+		shortened.rect.adjust(0, 0, -std::max(title.right() - mark.left() + 1 + gap, 0), 0);
+	else
+		shortened.rect.adjust(std::max(mark.right() - title.left() + 1 + gap, 0), 0, 0, 0);
+	QProxyStyle::drawControl(element, &shortened, painter, widget);
 }
 
 CFocusFrameStyle::CFocusFrameStyle(OutsetProvider outset, QStyle* baseStyle) :

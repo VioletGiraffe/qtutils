@@ -46,6 +46,13 @@ Known QSS and `QStyle` traps with established remedies. The shared fixups live i
   `HighlightedText`. Style `::item:selected` explicitly.
 - A fully styled combo receives no reliable style-drawn focus ring. Add an explicit `QComboBox:focus` rule.
 
+## QHeaderView
+
+- A `QHeaderView::section` rule makes Qt draw the title across the whole section, padding aside: a right-aligned title runs under the sort mark.
+  `CHeaderSortMarkStyle` ([`theme/cstylefixups.h`](../theme/cstylefixups.h)) ends the title before the mark.
+- A font in a `QHeaderView::section` rule makes Qt draw the title without the application's `QProxyStyle`, that fix included. Set the font on
+  `QHeaderView` instead.
+
 ## Combo popup window
 
 The popup is a private top-level `QFrame` containing a list view. Its window, view, and viewport are separate paint

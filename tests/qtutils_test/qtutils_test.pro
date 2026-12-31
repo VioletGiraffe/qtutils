@@ -45,6 +45,7 @@ SOURCES += \
 	filemanager_test.cpp \
 	findbar_test.cpp \
 	findmatchespopup_test.cpp \
+	headersortmarkstyle_test.cpp \
 	historylist_test.cpp \
 	imagescaling_test.cpp \
 	imageviewerwidget_test.cpp \

@@ -64,6 +64,18 @@ public:
 	[[nodiscard]] int pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const override;
 };
 
+// Under a stylesheet with a QHeaderView::section rule, Qt draws a sorted column's title across its whole section, the sort mark on top of it.
+// This ends the title before the mark. Install via QApplication::setStyle().
+// Not applied where a QHeaderView::section rule sets a font: Qt then bypasses the application's style. Set the font on QHeaderView instead.
+class CHeaderSortMarkStyle final : public QProxyStyle
+{
+public:
+	// The base-style argument follows QProxyStyle: null proxies the application's default style.
+	using QProxyStyle::QProxyStyle;
+
+	void drawControl(ControlElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const override;
+};
+
 // Widens the base style's text-hugging QPushButton focus frame by outset() pixels a side.
 // Install via QApplication::setStyle().
 class CFocusFrameStyle final : public QProxyStyle
