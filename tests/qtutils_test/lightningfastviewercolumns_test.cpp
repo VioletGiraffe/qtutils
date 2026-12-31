@@ -113,6 +113,18 @@ static int scrolledToShow(const CLightningFastViewerWidget& viewer, int from, qs
 	return x < from ? x : qMax(from, x + width - visibleWidth);
 }
 
+// The horizontal scroll position after selecting a match of 'columnCount' columns: 'from' while all of it is in view, otherwise the one that centers it
+static int scrolledToMatch(const CLightningFastViewerWidget& viewer, int from, qsizetype column, qsizetype columnCount)
+{
+	const int x = static_cast<int>(column) * charWidth(viewer);
+	const int width = static_cast<int>(columnCount) * charWidth(viewer);
+	const int visibleWidth = viewer.horizontalScrollBar()->pageStep();
+	if (x >= from && x + width <= from + visibleWidth)
+		return from;
+
+	return qBound(0, x - (visibleWidth - width) / 2, viewer.horizontalScrollBar()->maximum());
+}
+
 TEST_CASE("Selecting a match in a long line scrolls to its column", "[lightningviewer][columns]")
 {
 	std::mt19937 random{ 1 };
@@ -124,7 +136,8 @@ TEST_CASE("Selecting a match in a long line scrolls to its column", "[lightningv
 	REQUIRE(viewer.horizontalScrollBar()->maximum() > 0);
 
 	const auto check = [&](qsizetype offset) {
-		const int expected = scrolledToShow(viewer, viewer.horizontalScrollBar()->value(), columns[offset]);
+		const qsizetype columnCount = text.at(offset) == u'\n' ? 1 : columns[offset + 1] - columns[offset];
+		const int expected = scrolledToMatch(viewer, viewer.horizontalScrollBar()->value(), columns[offset], columnCount);
 		viewer.selectMatch({ offset, 1 });
 		CAPTURE(offset, columns[offset]);
 		REQUIRE(viewer.horizontalScrollBar()->value() == expected);

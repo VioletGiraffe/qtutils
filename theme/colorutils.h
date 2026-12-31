@@ -201,12 +201,4 @@ namespace ColorUtils
 
 		return fromOklch({ farEnough, chroma, hue });
 	}
-
-	enum class SearchMatch { Current, Other };
-
-	// Fill marking a search match: a hue distinct from the palette, the current match contrasting more with Base than the others
-	[[nodiscard]] inline QColor searchMatchFill(const QPalette& palette, SearchMatch match)
-	{
-		return saturatedColorWithContrast(hueDistinctFromPalette(palette), palette.color(QPalette::Base), match == SearchMatch::Current ? 3.0 : 1.8);
-	}
 }

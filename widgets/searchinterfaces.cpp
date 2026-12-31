@@ -1,24 +1,32 @@
 #include "searchinterfaces.h"
 #include "clightningfastviewer.h"
-#include "theme/colorutils.h"
+#include "searchmatchstyle.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QColor>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QList>
+#include <QPainter>
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QRect>
+#include <QRectF>
+#include <QRegion>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextEdit>
+#include <QTextLayout>
+#include <QWidget>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <type_traits>
@@ -52,25 +60,128 @@ private:
 	const std::function<void ()> _beforePaint;
 };
 
-// A miss on both passes leaves the cursor and the scroll as they were
-template <class TextEdit, class Expression>
-static FindResult findWrappingAround(TextEdit& view, const Expression& expression, QTextDocument::FindFlags flags)
+// Draws the current match over the text edit, which paints its selection over any extra selection.
+// A child of the viewport as large as the visible part of the match, so it scrolls with the text.
+class CurrentMatchOverlay final : public QWidget
 {
-	if (view.find(expression, flags))
-		return FindResult::Found;
+public:
+	explicit CurrentMatchOverlay(QWidget& viewport) : QWidget{ &viewport }
+	{
+		setAttribute(Qt::WA_TransparentForMouseEvents);
+		hide();
+	}
 
-	const QTextCursor cursor = view.textCursor();
-	const int horizontalScroll = view.horizontalScrollBar()->value();
-	const int verticalScroll = view.verticalScrollBar()->value();
+	// match: a selection within one block that is laid out
+	// blockStart: the top left of cursorRect() at the start of the block
+	void showOver(const QTextCursor& match, QPoint blockStart)
+	{
+		const QTextBlock block = match.block();
+		const QTextLayout& layout = *block.layout();
+		const int matchStart = match.selectionStart() - block.position();
+		const int matchEnd = match.selectionEnd() - block.position();
 
-	view.moveCursor(flags.testFlag(QTextDocument::FindBackward) ? QTextCursor::End : QTextCursor::Start);
-	if (view.find(expression, flags))
-		return FindResult::FoundAfterWrapAround;
+		QPointF layoutOrigin{ blockStart };
+		if (const QTextLine firstLine = layout.lineAt(0); firstLine.isValid())
+			layoutOrigin -= QPointF{ firstLine.cursorToX(0), firstLine.y() };
 
-	view.setTextCursor(cursor);
-	view.horizontalScrollBar()->setValue(horizontalScroll);
-	view.verticalScrollBar()->setValue(verticalScroll);
-	return FindResult::NotFound;
+		const QRect visibleArea = parentWidget()->rect();
+		QList<QRect> lineRects;
+		QRect bounds;
+		for (int i = 0; i < layout.lineCount(); ++i)
+		{
+			const QTextLine line = layout.lineAt(i);
+			if (line.textStart() >= matchEnd || layoutOrigin.y() + line.y() > visibleArea.bottom())
+				break;
+			if (line.textStart() + line.textLength() <= matchStart || layoutOrigin.y() + line.y() + line.height() < visibleArea.top())
+				continue;
+
+			const qreal from = line.cursorToX(std::max(matchStart, line.textStart()));
+			const qreal to = line.cursorToX(std::min(matchEnd, line.textStart() + line.textLength()));
+			const QRect rect = QRectF{ QPointF{ std::min(from, to), line.y() } + layoutOrigin, QSizeF{ std::abs(to - from), line.height() } }.toRect();
+			const QRect framed = rect.adjusted(-SearchMatchStyle::frameOverhang, -SearchMatchStyle::frameOverhang, SearchMatchStyle::frameOverhang, SearchMatchStyle::frameOverhang);
+			if (!framed.intersects(visibleArea))
+				continue;
+
+			lineRects.push_back(rect);
+			bounds |= framed & visibleArea;
+		}
+
+		if (lineRects.isEmpty())
+		{
+			hide();
+			return;
+		}
+
+		// Called before every paint of the viewport, which an unconditional update() would repeat endlessly
+		const bool changed = lineRects != _lineRects || match.selectionStart() != _match.selectionStart() || match.selectionEnd() != _match.selectionEnd();
+		_match = match;
+		_lineRects = std::move(lineRects);
+		_layoutOrigin = layoutOrigin;
+		if (geometry() != bounds)
+			setGeometry(bounds);
+		if (changed)
+			update();
+		show();
+	}
+
+protected:
+	void paintEvent(QPaintEvent* /*event*/) override
+	{
+		const QTextBlock block = _match.block();
+		if (!block.isValid() || !_match.hasSelection())
+			return;
+
+		const QTextLayout& layout = *block.layout();
+		QTextLayout::FormatRange matchFormat;
+		matchFormat.start = _match.selectionStart() - block.position();
+		matchFormat.length = _match.selectionEnd() - _match.selectionStart();
+		matchFormat.format.setBackground(SearchMatchStyle::currentFill);
+		matchFormat.format.setForeground(SearchMatchStyle::text);
+
+		QPainter painter{ this };
+		painter.translate(-pos());
+
+		QRegion matchRegion;
+		for (const QRect& rect : _lineRects)
+			matchRegion += rect;
+		painter.save();
+		painter.setClipRegion(matchRegion);
+		layout.draw(&painter, _layoutOrigin - layout.position(), { matchFormat }, matchRegion.boundingRect());
+		painter.restore();
+
+		for (const QRect& rect : _lineRects)
+			SearchMatchStyle::drawCurrentFrame(painter, rect);
+	}
+
+private:
+	QTextCursor _match;
+	QList<QRect> _lineRects; // The match's visible lines, in the viewport's coordinates
+	QPointF _layoutOrigin; // Of the match's block, in the viewport's coordinates
+};
+
+// The match found from the view's cursor on, else from the far end; a null cursor when there is none
+template <class TextEdit, class Expression>
+static std::pair<FindResult, QTextCursor> findWrappingAround(const TextEdit& view, const Expression& expression, QTextDocument::FindFlags flags)
+{
+	const QTextDocument& document = *view.document();
+	if (const QTextCursor match = document.find(expression, view.textCursor(), flags); !match.isNull())
+		return { FindResult::Found, match };
+
+	QTextCursor farEnd{ view.document() };
+	farEnd.movePosition(flags.testFlag(QTextDocument::FindBackward) ? QTextCursor::End : QTextCursor::Start);
+	const QTextCursor match = document.find(expression, farEnd, flags);
+	return { match.isNull() ? FindResult::NotFound : FindResult::FoundAfterWrapAround, match };
+}
+
+// The scroll bar steps, lines or pixels, to scroll down for a line at 'y' in the viewport to get its context above
+static int scrollStepsToContext(const QPlainTextEdit& view, int y)
+{
+	return (y - SearchMatchStyle::contextAbove(view.viewport()->height())) / view.fontMetrics().lineSpacing();
+}
+
+static int scrollStepsToContext(const QTextEdit& view, int y)
+{
+	return y - SearchMatchStyle::contextAbove(view.viewport()->height());
 }
 
 // The next match of 'pattern' in 'text' at or after 'offset' as {index, length}; index -1 when there is none
@@ -156,34 +267,62 @@ static QList<QTextEdit::ExtraSelection> selectionsOtherThanHighlights(const Text
 template <class TextEdit>
 CTextEditSearchInterface<TextEdit>::CTextEditSearchInterface(TextEdit& textEdit) :
 	_textEdit{ textEdit },
-	_paintObserver{ std::make_unique<ViewportPaintObserver>(*textEdit.viewport(), [this] { updateVisibleHighlights(); }) }
+	_currentMatchOverlay{ new CurrentMatchOverlay{ *textEdit.viewport() } },
+	_paintObserver{ std::make_unique<ViewportPaintObserver>(*textEdit.viewport(), [this] { updateHighlights(); }) }
 {
 	// Edits only: a format change leaves the matches where they are
 	QObject::connect(textEdit.document(), &QTextDocument::contentsChange, _paintObserver.get(), [this](int /*position*/, int charsRemoved, int charsAdded) {
 		if (charsRemoved != 0 || charsAdded != 0)
+		{
 			_matchCounting.reset();
+			_currentMatch = QTextCursor{};
+		}
 	});
+
+	// Selecting the same text again does not make it the current match
+	QObject::connect(&textEdit, &TextEdit::selectionChanged, _paintObserver.get(), [this] {
+		if (!isCurrentMatchSelected())
+			_currentMatch = QTextCursor{};
+	});
+
+	// Not left to the next paint: the overlay would show one frame at its old place
+	for (const QScrollBar* const scrollBar : { textEdit.horizontalScrollBar(), textEdit.verticalScrollBar() })
+		QObject::connect(scrollBar, &QScrollBar::valueChanged, _paintObserver.get(), [this] { updateCurrentMatchOverlay(); });
 }
 
 template <class TextEdit>
-CTextEditSearchInterface<TextEdit>::~CTextEditSearchInterface() = default;
+CTextEditSearchInterface<TextEdit>::~CTextEditSearchInterface()
+{
+	if (!_currentMatchOverlay) // The view is gone
+		return;
+
+	delete _currentMatchOverlay.data();
+	_textEdit.setExtraSelections(selectionsOtherThanHighlights(_textEdit));
+}
 
 template <class TextEdit>
 FindResult CTextEditSearchInterface<TextEdit>::find(const QString& pattern, QTextDocument::FindFlags flags)
 {
-	if (const std::optional<FindResult> result = findCountedMatch(pattern, flags))
-		return *result;
-
-	return findWrappingAround(_textEdit, pattern, flags);
+	return findMatch(pattern, flags);
 }
 
 template <class TextEdit>
 FindResult CTextEditSearchInterface<TextEdit>::find(const QRegularExpression& pattern, QTextDocument::FindFlags flags)
 {
+	return findMatch(pattern, flags);
+}
+
+template <class TextEdit>
+template <class Expression>
+FindResult CTextEditSearchInterface<TextEdit>::findMatch(const Expression& pattern, QTextDocument::FindFlags flags)
+{
 	if (const std::optional<FindResult> result = findCountedMatch(pattern, flags))
 		return *result;
 
-	return findWrappingAround(_textEdit, pattern, flags);
+	const auto [result, match] = findWrappingAround(_textEdit, pattern, flags);
+	if (result != FindResult::NotFound)
+		setCurrentMatch(match);
+	return result;
 }
 
 template <class TextEdit>
@@ -206,7 +345,7 @@ MatchCount CTextEditSearchInterface<TextEdit>::countMatchesOf(const Expression& 
 	if (!_matchCounting || !_matchCounting->isFor(pattern, flags))
 	{
 		_matchCounting.emplace(pattern, flags);
-		_highlighted.reset(); // The highlights shown belong to the previous count
+		_shownHighlights.reset(); // They belong to the previous count
 	}
 
 	MatchCounting& counting = *_matchCounting;
@@ -228,7 +367,7 @@ MatchCount CTextEditSearchInterface<TextEdit>::countMatchesOf(const Expression& 
 	if (highlight)
 		_textEdit.viewport()->update(); // The paint highlights the new matches in view
 	else
-		updateVisibleHighlights();
+		updateHighlights();
 
 	return matchCountOf(counting);
 }
@@ -237,7 +376,7 @@ template <class TextEdit>
 void CTextEditSearchInterface<TextEdit>::clearHighlights()
 {
 	_highlight = false;
-	updateVisibleHighlights();
+	updateHighlights();
 }
 
 template <class TextEdit>
@@ -266,8 +405,40 @@ void CTextEditSearchInterface<TextEdit>::selectMatch(MatchRange match)
 	QTextCursor cursor{ _textEdit.document() };
 	cursor.setPosition(static_cast<int>(match.start));
 	cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
-	_textEdit.setTextCursor(cursor);
-	_textEdit.ensureCursorVisible();
+	setCurrentMatch(cursor);
+}
+
+template <class TextEdit>
+void CTextEditSearchInterface<TextEdit>::setCurrentMatch(const QTextCursor& match)
+{
+	QScrollBar& verticalBar = *_textEdit.verticalScrollBar();
+	QScrollBar& horizontalBar = *_textEdit.horizontalScrollBar();
+	const int previousVertical = verticalBar.value();
+	const int previousHorizontal = horizontalBar.value();
+	_textEdit.setTextCursor(match);
+	_textEdit.ensureCursorVisible(); // The cursor is at the match's end
+	if (verticalBar.value() != previousVertical) // The match was out of view, and is at an edge of it now
+		verticalBar.setValue(verticalBar.value() + scrollStepsToContext(_textEdit, _textEdit.cursorRect().top()));
+
+	QTextCursor matchStart = match;
+	matchStart.setPosition(match.selectionStart());
+	const auto [left, right] = std::minmax({ _textEdit.cursorRect(matchStart).left(), _textEdit.cursorRect().left() });
+	const int viewWidth = _textEdit.viewport()->width();
+	if (horizontalBar.value() != previousHorizontal || left < 0 || right >= viewWidth)
+	{
+		const int scrollRight = left - std::max(0, viewWidth - (right - left)) / 2;
+		horizontalBar.setValue(horizontalBar.value() + (_textEdit.isRightToLeft() ? -scrollRight : scrollRight));
+	}
+
+	_currentMatch = match;
+	updateHighlights();
+}
+
+template <class TextEdit>
+bool CTextEditSearchInterface<TextEdit>::isCurrentMatchSelected() const
+{
+	const QTextCursor selection = _textEdit.textCursor();
+	return _currentMatch.hasSelection() && selection.selectionStart() == _currentMatch.selectionStart() && selection.selectionEnd() == _currentMatch.selectionEnd();
 }
 
 template <class TextEdit>
@@ -296,45 +467,70 @@ MatchCount CTextEditSearchInterface<TextEdit>::matchCountOf(const MatchCounting&
 }
 
 template <class TextEdit>
-void CTextEditSearchInterface<TextEdit>::updateVisibleHighlights()
+void CTextEditSearchInterface<TextEdit>::updateHighlights()
 {
-	MatchIndexRange visible;
+	updateCurrentMatchOverlay();
+
+	ShownHighlights highlights;
 	if (_highlight && _matchCounting)
 	{
 		// Corners of the viewport: everything between them is in view, or scrolled off sideways on a line that is
 		const QRect viewportRect = _textEdit.viewport()->rect();
 		const int firstVisible = _textEdit.cursorForPosition(viewportRect.topLeft()).position();
 		const int lastVisible = _textEdit.cursorForPosition(viewportRect.bottomRight()).position();
-		visible = matchesOverlapping(*_matchCounting->matches, firstVisible, lastVisible + 1);
+		highlights.matches = matchesOverlapping(*_matchCounting->matches, firstVisible, lastVisible + 1);
+	}
+	if (isCurrentMatchSelected())
+	{
+		highlights.bandPosition = _currentMatch.selectionStart();
+		highlights.bandColor = SearchMatchStyle::currentLineBand(_textEdit.palette().color(QPalette::Base));
 	}
 
-	if (visible == _highlighted)
+	if (highlights == _shownHighlights)
 		return;
 
-	_highlighted = visible;
+	_shownHighlights = highlights;
 
 	QList<QTextEdit::ExtraSelection> selections = selectionsOtherThanHighlights(_textEdit);
-	if (!visible.empty())
+	if (highlights.bandPosition >= 0)
 	{
-		const QColor highlightFill = ColorUtils::searchMatchFill(_textEdit.palette(), ColorUtils::SearchMatch::Other);
-		const QColor paletteText = _textEdit.palette().color(QPalette::Text);
-		QTextCharFormat highlightFormat;
-		highlightFormat.setBackground(highlightFill);
-		if (const QColor text = ColorUtils::readableTextOn(highlightFill, paletteText); text != paletteText)
-			highlightFormat.setForeground(text); // Otherwise the syntax colours stay
-		highlightFormat.setProperty(searchHighlightProperty, true);
+		QTextEdit::ExtraSelection band;
+		band.cursor = QTextCursor{ _textEdit.document() };
+		band.cursor.setPosition(highlights.bandPosition);
+		band.format.setBackground(highlights.bandColor);
+		band.format.setProperty(QTextFormat::FullWidthSelection, true);
+		band.format.setProperty(searchHighlightProperty, true);
+		selections.push_back(band);
+	}
 
-		for (size_t i = visible.first; i < visible.first + visible.count; ++i)
-		{
-			const MatchRange& match = (*_matchCounting->matches)[i];
-			QTextCursor cursor{ _textEdit.document() };
-			cursor.setPosition(static_cast<int>(match.start));
-			cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
-			selections.push_back({ cursor, highlightFormat });
-		}
+	// After the band, which they paint over
+	QTextCharFormat matchFormat;
+	matchFormat.setBackground(SearchMatchStyle::otherFill);
+	matchFormat.setForeground(SearchMatchStyle::text);
+	matchFormat.setProperty(searchHighlightProperty, true);
+	for (size_t i = highlights.matches.first; i < highlights.matches.first + highlights.matches.count; ++i)
+	{
+		const MatchRange& match = (*_matchCounting->matches)[i];
+		QTextCursor cursor{ _textEdit.document() };
+		cursor.setPosition(static_cast<int>(match.start));
+		cursor.setPosition(static_cast<int>(match.start + match.length), QTextCursor::KeepAnchor);
+		selections.push_back({ cursor, matchFormat });
 	}
 
 	_textEdit.setExtraSelections(selections);
+}
+
+template <class TextEdit>
+void CTextEditSearchInterface<TextEdit>::updateCurrentMatchOverlay()
+{
+	if (!isCurrentMatchSelected())
+	{
+		_currentMatchOverlay->hide();
+		return;
+	}
+
+	// cursorRect() also lays the block out: a width change leaves it without a layout until the next paint
+	_currentMatchOverlay->showOver(_currentMatch, _textEdit.cursorRect(QTextCursor{ _currentMatch.block() }).topLeft());
 }
 
 template class CTextEditSearchInterface<QPlainTextEdit>;

@@ -10,6 +10,7 @@ HEADERS += \
     $$PWD/cfindmatchespopup.h \
     $$PWD/findresult.h \
     $$PWD/searchinterfaces.h \
+    $$PWD/searchmatchstyle.h \
     $$PWD/cclickablelabel.h \
     $$PWD/ccollapsiblesection.h \
     $$PWD/cplaintexteditwithlinenumbers.h \

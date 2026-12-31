@@ -1,4 +1,5 @@
 #include "widgets/clightningfastviewer.h"
+#include "widgets/searchmatchstyle.h"
 #include "qtcore_helpers/catch_qt.hpp"
 
 
@@ -8,12 +9,17 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QByteArray>
+#include <QColor>
 #include <QDeadlineTimer>
+#include <QImage>
+#include <QPalette>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QString>
 RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 
@@ -236,4 +242,86 @@ TEST_CASE("Matches overlapping a range of a long list", "[findresult]")
 		REQUIRE(matchesOverlapping(matches, i * 10 + 3, i * 10 + 4).empty()); // The one after it
 		REQUIRE(matchesOverlapping(matches, i * 10 + 3, i * 10 + 25) == (i < 998 ? MatchIndexRange{ index + 1, 2 } : i == 998 ? MatchIndexRange{ 999, 1 } : MatchIndexRange{}));
 	}
+}
+
+static void showSized(CLightningFastViewerWidget& viewer)
+{
+	viewer.setAttribute(Qt::WA_DontShowOnScreen);
+	viewer.resize(600, 400);
+	viewer.show();
+}
+
+// The rows of the viewport with a pixel of this colour
+static std::vector<int> rowsPainted(CLightningFastViewerWidget& viewer, const QColor& color)
+{
+	const QImage image = viewer.viewport()->grab().toImage();
+	std::vector<int> rows;
+	for (int y = 0; y < image.height(); ++y)
+	{
+		for (int x = 0; x < image.width(); ++x)
+		{
+			if (image.pixel(x, y) == color.rgb())
+			{
+				rows.push_back(y);
+				break;
+			}
+		}
+	}
+	return rows;
+}
+
+TEST_CASE("Current match has its own fill and frame and a line band", "[lightningviewer][highlight]")
+{
+	CLightningFastViewerWidget viewer;
+	showSized(viewer);
+	const QString text = QStringLiteral("some text\n").repeated(4) + QStringLiteral("a needle\n") + QStringLiteral("some text\n").repeated(4) + QStringLiteral("a needle\n");
+	if (GENERATE(false, true))
+		viewer.setData(text.toLatin1());
+	else
+		viewer.setText(text);
+	const QColor band = SearchMatchStyle::currentLineBand(viewer.palette().color(QPalette::Base));
+
+	CHECK(rowsPainted(viewer, SearchMatchStyle::currentFill).empty());
+	REQUIRE(viewer.find(QStringLiteral("needle")) == FindResult::Found);
+	const std::vector<int> matchRows = rowsPainted(viewer, SearchMatchStyle::currentFill);
+	CHECK(!matchRows.empty());
+	CHECK(!rowsPainted(viewer, SearchMatchStyle::currentFrame).empty());
+	CHECK(!rowsPainted(viewer, band).empty());
+	CHECK(rowsPainted(viewer, SearchMatchStyle::otherFill).empty());
+
+	viewer.setCountedMatchesHighlighted(true);
+	REQUIRE(countAtOnce(viewer, QStringLiteral("needle")).total == 2);
+	CHECK(!rowsPainted(viewer, SearchMatchStyle::otherFill).empty());
+	CHECK(rowsPainted(viewer, SearchMatchStyle::currentFill) == matchRows);
+
+	viewer.setCountedMatchesHighlighted(false);
+	CHECK(rowsPainted(viewer, SearchMatchStyle::otherFill).empty());
+	CHECK(rowsPainted(viewer, SearchMatchStyle::currentFill) == matchRows);
+}
+
+TEST_CASE("Find in the viewer scrolls only to a match out of view and shows its context", "[lightningviewer][scroll]")
+{
+	CLightningFastViewerWidget viewer;
+	showSized(viewer);
+	viewer.setWordWrap(false);
+	const QString filler = QStringLiteral("line\n").repeated(100);
+	const QString farRight = QString{ 300, u'.' } + QStringLiteral("needle") + QString{ 300, u'.' } + u'\n';
+	viewer.setText(QStringLiteral("needle\n") + filler + farRight + QStringLiteral("needle\n") + filler);
+	const QScrollBar& vertical = *viewer.verticalScrollBar();
+	const QScrollBar& horizontal = *viewer.horizontalScrollBar();
+
+	REQUIRE(viewer.find(QStringLiteral("needle")) == FindResult::Found);
+	CHECK(vertical.value() == 0);
+
+	REQUIRE(viewer.find(QStringLiteral("needle")) == FindResult::Found);
+	const int scrolled = vertical.value();
+	CHECK(scrolled == 101 - vertical.pageStep() / 3);
+	// All of the match is in view, in the middle
+	const int charWidth = horizontal.singleStep();
+	const int matchCenter = 303 * charWidth - horizontal.value();
+	CHECK(std::abs(matchCenter - horizontal.pageStep() / 2) <= charWidth);
+
+	REQUIRE(viewer.find(QStringLiteral("needle")) == FindResult::Found);
+	CHECK(vertical.value() == scrolled);
+	CHECK(horizontal.value() == 0);
 }

@@ -1,6 +1,6 @@
 #include "clightningfastviewer.h"
+#include "searchmatchstyle.h"
 #include "assert/advanced_assert.h"
-#include "theme/colorutils.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
@@ -262,6 +262,11 @@ void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 	const qsizetype firstLine = verticalScrollBar()->value();
 	const qsizetype lastLine = qMin(firstLine + visibleLines() + 2, totalLines());
 
+	const std::optional<MatchRange> match = currentMatch();
+	const qsizetype matchLine = match ? lineOfOffset(match->start) : -1;
+	if (matchLine >= firstLine && matchLine < lastLine)
+		painter.fillRect(0, static_cast<int>(matchLine - firstLine) * _lineHeight, viewport()->width(), _lineHeight, SearchMatchStyle::currentLineBand(palette().color(QPalette::Base)));
+
 	int y = 0;
 	if (_mode == Mode::Hex)
 	{
@@ -276,7 +281,37 @@ void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 			drawTextLine(painter, colors, line, y);
 	}
 
+	if (match && match->length > 0)
+		drawCurrentMatchFrame(painter, *match, firstLine, lastLine);
+
 	drawLineLabelColumn(painter, firstLine, lastLine);
+}
+
+void CLightningFastViewerWidget::drawCurrentMatchFrame(QPainter& painter, MatchRange match, qsizetype firstLine, qsizetype lastLine)
+{
+	const qsizetype matchEnd = match.start + match.length;
+	const int originX = contentOriginX();
+	const auto frameCells = [&](qsizetype line, int fromX, int toX) {
+		SearchMatchStyle::drawCurrentFrame(painter, QRect{ originX + fromX, static_cast<int>(line - firstLine) * _lineHeight, toX - fromX, _lineHeight });
+	};
+
+	const qsizetype lastMatchLine = qMin(lineOfOffset(matchEnd - 1), lastLine - 1);
+	for (qsizetype line = qMax(lineOfOffset(match.start), firstLine); line <= lastMatchLine; ++line)
+	{
+		if (_mode == Mode::Hex)
+		{
+			const qsizetype lineStart = line * _bytesPerLine;
+			const qsizetype firstByte = qMax<qsizetype>(match.start - lineStart, 0);
+			const qsizetype lastByte = qMin(matchEnd - lineStart, _bytesPerLine) - 1;
+			frameCells(line, hexColumnX(firstByte), hexColumnX(lastByte) + 2 * _charWidth);
+			frameCells(line, _asciiStart + static_cast<int>(firstByte) * _charWidth, _asciiStart + static_cast<int>(lastByte + 1) * _charWidth);
+		}
+		else
+		{
+			const auto [fromColumn, toColumn] = matchColumnsInLine(line, match);
+			frameCells(line, static_cast<int>(fromColumn) * _charWidth, static_cast<int>(toColumn) * _charWidth);
+		}
+	}
 }
 
 void CLightningFastViewerWidget::drawLineLabelColumn(QPainter& painter, qsizetype firstLine, qsizetype lastLine)
@@ -719,6 +754,11 @@ CLightningFastViewerWidget::HexColors CLightningFastViewerWidget::hexColors(cons
 	};
 }
 
+int CLightningFastViewerWidget::hexColumnX(qsizetype byteInLine) const
+{
+	return static_cast<int>(byteInLine * Layout::HEX_CHARS_PER_BYTE + byteInLine / Layout::HEX_BYTES_PER_GROUP) * _charWidth;
+}
+
 void CLightningFastViewerWidget::drawHexLine(QPainter& painter, const HexColors& colors, qsizetype offset, int y)
 {
 	if (offset >= _data.size())
@@ -778,7 +818,7 @@ void CLightningFastViewerWidget::drawHexLine(QPainter& painter, const HexColors&
 
 	// The gap between groups goes into the run as a second space, so one run can span it
 	paintColumn(
-		[this](qsizetype i) { return static_cast<int>(i * Layout::HEX_CHARS_PER_BYTE + i / Layout::HEX_BYTES_PER_GROUP) * _charWidth; },
+		[this](qsizetype i) { return hexColumnX(i); },
 		[this](qsizetype i, uint8_t byte) {
 			if (!_paintScratch.isEmpty())
 			{
@@ -970,7 +1010,7 @@ qsizetype CLightningFastViewerWidget::hexPosToOffset(const QPoint& pos, Region r
 
 	if (region == Region::Hex)
 	{
-		// Inverse of the column formula in drawHexLine
+		// Inverse of hexColumnX()
 		// The gap following a group counts inside that group's span: a click on it clamps to the group's last byte
 		const int cell = x / _charWidth;
 		const int group = cell / Layout::HEX_GROUP_CHARS;
@@ -1063,20 +1103,47 @@ qsizetype CLightningFastViewerWidget::offsetLinesAway(qsizetype fromOffset, qsiz
 	return targetLine == currentLine ? fromOffset : offsetAtColumn(targetLine, column);
 }
 
-void CLightningFastViewerWidget::ensureVisible(qsizetype offset)
+std::pair<qsizetype, qsizetype> CLightningFastViewerWidget::matchColumnsInLine(qsizetype line, MatchRange match) const
 {
-	qsizetype line = 0;
+	const qsizetype lineEnd = _lineOffsets[line + 1];
+	const qsizetype matchEnd = qMin<qsizetype>(match.start + match.length, lineEnd);
+	const qsizetype from = columnOfOffset(line, qMax<qsizetype>(match.start, _lineOffsets[line]));
+	const bool coversLineBreak = matchEnd == lineEnd && _text[lineEnd - 1] == u'\n';
+	return { from, columnOfOffset(line, matchEnd) + (coversLineBreak ? 1 : 0) };
+}
+
+void CLightningFastViewerWidget::scrollToMatch(MatchRange match)
+{
+	const qsizetype line = lineOfOffset(match.start);
+	if (line < 0)
+		return;
+
+	const int firstVisibleLine = verticalScrollBar()->value();
+	if (line < firstVisibleLine || line >= firstVisibleLine + visibleLines())
+		verticalScrollBar()->setValue(static_cast<int>(line - SearchMatchStyle::contextAbove(visibleLines())));
 
 	if (_mode == Mode::Hex)
-	{
-		line = offset / _bytesPerLine;
-	}
-	else
-	{
-		line = findLineContainingOffset(offset);
-		if (line < 0)
-			return;
-	}
+		return; // The hex layout is fitted to the viewport width
+
+	const auto [fromColumn, toColumn] = matchColumnsInLine(line, match);
+	const int fromX = static_cast<int>(fromColumn) * _charWidth;
+	const int matchWidth = static_cast<int>(toColumn - fromColumn) * _charWidth;
+	const int firstVisibleX = horizontalScrollBar()->value();
+	const int visibleWidth = visibleContentWidth();
+	if (fromX < firstVisibleX || fromX + matchWidth > firstVisibleX + visibleWidth)
+		horizontalScrollBar()->setValue(fromX - qMax(0, visibleWidth - matchWidth) / 2);
+}
+
+qsizetype CLightningFastViewerWidget::lineOfOffset(qsizetype offset) const
+{
+	return _mode == Mode::Hex ? offset / _bytesPerLine : findLineContainingOffset(offset);
+}
+
+void CLightningFastViewerWidget::ensureVisible(qsizetype offset)
+{
+	const qsizetype line = lineOfOffset(offset);
+	if (line < 0)
+		return;
 
 	const int firstVisibleLine = verticalScrollBar()->value();
 	if (line < firstVisibleLine)
@@ -1175,22 +1242,16 @@ const QBrush& CLightningFastViewerWidget::HighlightColors::fill(Highlight highli
 const QColor& CLightningFastViewerWidget::HighlightColors::text(Highlight highlight) const
 {
 	assert_debug_only(highlight != Highlight::None);
-	return highlight == Highlight::Selection ? selectionText : highlight == Highlight::CurrentMatch ? currentMatchText : otherMatchText;
+	return highlight == Highlight::Selection ? selectionText : SearchMatchStyle::text;
 }
 
 CLightningFastViewerWidget::HighlightColors CLightningFastViewerWidget::highlightColors(const QPalette& palette)
 {
-	const QColor text = palette.color(QPalette::Text);
-	const QColor currentMatchFill = ColorUtils::searchMatchFill(palette, ColorUtils::SearchMatch::Current);
-	const QColor otherMatchFill = ColorUtils::searchMatchFill(palette, ColorUtils::SearchMatch::Other);
-
 	return {
 		.selectionFill = palette.highlight(),
 		.selectionText = palette.highlightedText().color(),
-		.currentMatchFill = currentMatchFill,
-		.currentMatchText = ColorUtils::readableTextOn(currentMatchFill, text),
-		.otherMatchFill = otherMatchFill,
-		.otherMatchText = ColorUtils::readableTextOn(otherMatchFill, text),
+		.currentMatchFill = SearchMatchStyle::currentFill,
+		.otherMatchFill = SearchMatchStyle::otherFill,
 	};
 }
 
@@ -1596,7 +1657,7 @@ void CLightningFastViewerWidget::setCurrentMatch(qsizetype start, qsizetype leng
 {
 	_currentMatch = MatchRange{ start, length };
 	_selection.selectRange(start, 0, Region::Ascii);
-	ensureVisible(start);
+	scrollToMatch(*_currentMatch);
 	viewport()->update();
 }
 

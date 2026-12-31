@@ -17,6 +17,7 @@ RESTORE_COMPILER_WARNINGS
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 class QMenu;
@@ -128,7 +129,11 @@ private:
 	// Viewport width left for content once the line label column has taken its share. Zero where the column fills the viewport.
 	[[nodiscard]] int visibleContentWidth() const;
 	void updateLayoutAndScrollBars();
+	// The visual line; negative when a text line index is not built or does not cover the offset
+	[[nodiscard]] qsizetype lineOfOffset(qsizetype offset) const;
 	void ensureVisible(qsizetype offset);
+	// Shows as much of the match's first line as fits, with some context when it was out of view
+	void scrollToMatch(MatchRange match);
 	// Renders the selected bytes as the given column shows them. Text mode has only its own text, so it ignores the format.
 	void copySelection(Region format);
 	void selectAll();
@@ -143,9 +148,7 @@ private:
 		QBrush selectionFill;
 		QColor selectionText;
 		QBrush currentMatchFill;
-		QColor currentMatchText;
 		QBrush otherMatchFill;
-		QColor otherMatchText;
 
 		// Both require a highlighted cell
 		[[nodiscard]] const QBrush& fill(Highlight highlight) const;
@@ -160,6 +163,8 @@ private:
 	void updateCursorShape(const QPoint& pos);
 	void moveCursorTo(qsizetype offset);
 	void updateFontMetrics();
+	// Around the match's part of every line in [firstLine, lastLine), in both columns in hex mode
+	void drawCurrentMatchFrame(QPainter& painter, MatchRange match, qsizetype firstLine, qsizetype lastLine);
 	// Offsets in hex mode, line numbers in text mode. Painted last: the band covers the content scrolled under it.
 	void drawLineLabelColumn(QPainter& painter, qsizetype firstLine, qsizetype lastLine);
 	void contentChanged();
@@ -215,6 +220,8 @@ private:
 		int totalWidth = 0;
 	};
 	[[nodiscard]] LineLayout calculateHexLineLayout(int bytesPerLine) const;
+	// Content x of the byte's first digit in the hex column
+	[[nodiscard]] int hexColumnX(qsizetype byteInLine) const;
 	void drawHexLine(QPainter& painter, const HexColors& colors, qsizetype offset, int y);
 	[[nodiscard]] Region regionAtPos(const QPoint& pos) const;
 	// The column a click at pos selects in. Differs from regionAtPos only over the line label column, which selects in the hex column.
@@ -247,6 +254,8 @@ private:
 	[[nodiscard]] qsizetype offsetAtColumn(qsizetype line, qsizetype targetColumn) const;
 	// Display column at which 'offset' starts. 'line' must be the one containing it.
 	[[nodiscard]] qsizetype columnOfOffset(qsizetype line, qsizetype offset) const;
+	// The display columns [first, second) the match covers in a line it overlaps; a line break counts as one
+	[[nodiscard]] std::pair<qsizetype, qsizetype> matchColumnsInLine(qsizetype line, MatchRange match) const;
 	// Offset lineDelta lines away from the one holding fromOffset, at 'column'. Derives 'column' from fromOffset when it is negative on entry.
 	[[nodiscard]] qsizetype offsetLinesAway(qsizetype fromOffset, qsizetype lineDelta, qsizetype& column) const;
 
