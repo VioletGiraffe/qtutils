@@ -6,8 +6,14 @@ DISABLE_COMPILER_WARNINGS
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPalette>
+#include <QResizeEvent>
+#include <QScrollBar>
 #include <QTextBlock>
+#include <QTextDocument>
+#include <QTextLayout>
 RESTORE_COMPILER_WARNINGS
+
+#include <algorithm>
 
 // Padding on either side of the number within the number area
 static constexpr int LeftNumberMargin = 3;
@@ -84,6 +90,45 @@ int CPlainTextEditWithLineNumbers::lineNumberAreaWidth() const
 	return LeftNumberMargin + RightNumberMargin + fontMetrics().horizontalAdvance(QLatin1Char('M')) * digits;
 }
 
+// 0 in a block that is not laid out
+static int lineInBlock(const QTextBlock& block, int positionInBlock)
+{
+	const QTextLayout& layout = *block.layout();
+	return layout.lineCount() > 0 ? layout.lineForTextPosition(std::min(positionInBlock, block.length() - 1)).lineNumber() : 0;
+}
+
+CPlainTextEditWithLineNumbers::TextPosition CPlainTextEditWithLineNumbers::topPosition() const
+{
+	const QTextBlock block = firstVisibleBlock();
+	const QTextLayout& layout = *block.layout();
+	const int line = verticalScrollBar()->value() - block.firstLineNumber();
+	return { .blockNumber = block.blockNumber(), .positionInBlock = line < layout.lineCount() ? layout.lineAt(line).textStart() : 0 };
+}
+
+void CPlainTextEditWithLineNumbers::scrollTo(TextPosition position)
+{
+	const QTextBlock block = document()->findBlockByNumber(std::min(position.blockNumber, blockCount() - 1));
+	if (const auto* const layout = qobject_cast<const QPlainTextDocumentLayout*>(document()->documentLayout()); layout && position.positionInBlock > 0)
+		layout->ensureBlockLayout(block);
+	verticalScrollBar()->setValue(block.firstLineNumber() + lineInBlock(block, position.positionInBlock));
+}
+
+bool CPlainTextEditWithLineNumbers::isInTopLine(TextPosition position) const
+{
+	const QTextBlock block = firstVisibleBlock();
+	return position.blockNumber == block.blockNumber() && block.firstLineNumber() + lineInBlock(block, position.positionInBlock) == verticalScrollBar()->value();
+}
+
+template <typename Change>
+void CPlainTextEditWithLineNumbers::keepTopLineDuring(Change change)
+{
+	if (!isInTopLine(_keptPosition))
+		_keptPosition = topPosition();
+
+	change();
+	scrollTo(_keptPosition);
+}
+
 void CPlainTextEditWithLineNumbers::updateLineNumberAreaWidth()
 {
 	const int width = lineNumberAreaWidth();
@@ -112,17 +157,23 @@ void CPlainTextEditWithLineNumbers::updateLineNumberArea(const QRect& rect, int 
 
 void CPlainTextEditWithLineNumbers::resizeEvent(QResizeEvent* e)
 {
-	QPlainTextEdit::resizeEvent(e);
+	if (e->oldSize().width() != e->size().width())
+		keepTopLineDuring([&] { QPlainTextEdit::resizeEvent(e); });
+	else
+		QPlainTextEdit::resizeEvent(e);
 
 	updateLineNumberAreaGeometry();
 }
 
 void CPlainTextEditWithLineNumbers::changeEvent(QEvent* e)
 {
-	QPlainTextEdit::changeEvent(e);
-
 	if (e->type() != QEvent::FontChange && e->type() != QEvent::ApplicationFontChange)
+	{
+		QPlainTextEdit::changeEvent(e);
 		return;
+	}
+
+	keepTopLineDuring([&] { QPlainTextEdit::changeEvent(e); });
 
 	// The number area's width follows the font, and nothing else recomputes it
 	updateLineNumberAreaWidth();

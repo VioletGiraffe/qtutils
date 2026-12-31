@@ -5,6 +5,7 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QColor>
+#include <QElapsedTimer>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -53,7 +54,7 @@ public:
 	};
 
 	// layoutSettleTime: after a change of the scroll range or the bar's size, no place is looked up until this long has passed without another.
-	// For content laid out in steps, where a lookup would finish the layout at once.
+	// For content laid out in steps, where a lookup would finish the layout at once. Zero: the marks are updated every now and then while the range keeps changing.
 	CScrollBarMarks(QScrollBar& scrollBar, PlaceOf placeOf, const Colors& colors, std::chrono::milliseconds layoutSettleTime = {});
 
 	// ranges: ordered, each marked at its start; null for none. The same list may have grown since the last call.
@@ -106,6 +107,7 @@ private:
 	const Colors _colors;
 	const std::chrono::milliseconds _layoutSettleTime;
 	QTimer* _rebuildTimer = nullptr;
+	QElapsedTimer _sinceRebuild;
 
 	std::shared_ptr<const MatchList> _ranges;
 	size_t _rangeCount = 0; // Of _ranges when it was last set

@@ -16,6 +16,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QColor>
 #include <QCursor>
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QEventLoop>
 #include <QHelpEvent>
@@ -56,11 +57,11 @@ static QRect partOf(const QScrollBar& scrollBar, QStyle::SubControl part)
 	return scrollBar.style()->subControlRect(QStyle::CC_ScrollBar, &option, part, &scrollBar);
 }
 
-// The marks are updated from a timer; in a QTextEdit, once the scroll range has not changed for 100 ms
+// The marks are updated from a timer, some time after a change of the scroll range
 static void waitForMarks()
 {
 	QEventLoop loop;
-	QTimer::singleShot(200, &loop, &QEventLoop::quit);
+	QTimer::singleShot(400, &loop, &QEventLoop::quit);
 	loop.exec();
 }
 
@@ -194,6 +195,38 @@ static QString toolTipAt(QScrollBar& scrollBar, int y)
 	QHelpEvent help{ QEvent::ToolTip, pos, scrollBar.mapToGlobal(pos) };
 	QApplication::sendEvent(&scrollBar, &help);
 	return QToolTip::text();
+}
+
+TEST_CASE("Marks are updated now and then while the scroll range keeps changing", "[scrollbarmarks]")
+{
+	QScrollBar scrollBar{ Qt::Vertical };
+	scrollBar.setAttribute(Qt::WA_DontShowOnScreen);
+	scrollBar.resize(16, 500);
+	scrollBar.setRange(0, 100);
+	int lookups = 0;
+	auto* const marks = new CScrollBarMarks{ scrollBar, [&lookups](int64_t /*position*/) { ++lookups; return 0.5; }, SearchMatchStyle::scrollBarMarks };
+	scrollBar.show();
+	marks->setMarks(nullptr, MatchRange{ 1, 1 });
+	waitForMarks();
+	lookups = 0;
+
+	QElapsedTimer elapsed;
+	elapsed.start();
+	int changes = 0;
+	while (elapsed.elapsed() < 1'000)
+	{
+		scrollBar.setMaximum(100 + ++changes);
+		QApplication::processEvents(QEventLoop::AllEvents, 1);
+	}
+	CHECK(lookups >= 2);
+	CHECK(lookups <= 6);
+	CHECK(changes > 20);
+
+	// The height of the bar is followed at once
+	lookups = 0;
+	scrollBar.resize(16, 400);
+	QApplication::processEvents();
+	CHECK(lookups == 1);
 }
 
 TEST_CASE("Marks take the clicks close to them and leave the others to the scroll bar", "[scrollbarmarks][interaction]")

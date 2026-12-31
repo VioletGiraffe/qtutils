@@ -30,6 +30,9 @@ static constexpr int SideMargin = 2;
 // More ranges than this are not looked up one by one: the ones in the same pixel row are skipped by binary search
 static constexpr size_t MaxRangesLookedUp = 10'000;
 
+// The least time between the updates that follow a scroll range changing all the time
+static constexpr std::chrono::milliseconds UpdateInterval{ 250 };
+
 static QStyleOptionSlider styleOptionOf(const QScrollBar& scrollBar)
 {
 	QStyleOptionSlider option;
@@ -85,7 +88,7 @@ void CScrollBarMarks::setMarks(std::shared_ptr<const MatchList> ranges, std::opt
 	_rangeCount = rangeCount;
 	_current = current;
 	_rowsOutdated |= rangesChanged;
-	if (!_rebuildTimer->isActive()) // Active: the layout may still be settling
+	if (_layoutSettleTime.count() == 0 || !_rebuildTimer->isActive()) // Active: the layout may still be settling
 		_rebuildTimer->start(0);
 }
 
@@ -95,7 +98,8 @@ bool CScrollBarMarks::eventFilter(QObject* watched, QEvent* event)
 	{
 	case QEvent::Resize:
 		setGeometry(_scrollBar.rect());
-		onContentLayoutChanged();
+		_rowsOutdated = true;
+		_rebuildTimer->start(_layoutSettleTime);
 		break;
 	case QEvent::MouseButtonPress:
 	case QEvent::MouseButtonDblClick:
@@ -220,11 +224,18 @@ void CScrollBarMarks::updateHovered()
 void CScrollBarMarks::onContentLayoutChanged()
 {
 	_rowsOutdated = true;
-	_rebuildTimer->start(_layoutSettleTime);
+	if (_layoutSettleTime.count() > 0)
+		_rebuildTimer->start(_layoutSettleTime);
+	else if (!_rebuildTimer->isActive())
+	{
+		const std::chrono::milliseconds sinceRebuild = _sinceRebuild.isValid() ? std::chrono::milliseconds{ _sinceRebuild.elapsed() } : UpdateInterval;
+		_rebuildTimer->start(std::max(UpdateInterval - sinceRebuild, std::chrono::milliseconds{}));
+	}
 }
 
 void CScrollBarMarks::rebuild()
 {
+	_sinceRebuild.start();
 	_groove = grooveOf(_scrollBar);
 	const bool anyMarks = _scrollBar.maximum() > _scrollBar.minimum() && _groove.height() > 0 && (_rangeCount > 0 || _current);
 	setVisible(anyMarks);

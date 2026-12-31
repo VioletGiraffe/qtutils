@@ -11,6 +11,7 @@ RESTORE_COMPILER_WARNINGS
 #include <memory>
 #include <optional>
 
+class CBackgroundTextLayout;
 class CLightningFastViewerWidget;
 class CScrollBarMarks;
 class CurrentMatchOverlay;
@@ -20,7 +21,7 @@ class ViewportPaintObserver;
 
 // CFindBar::SearchInterface over a QTextEdit or a QPlainTextEdit
 // The current match is the selection. While marked, its line has a band, and an overlay draws the match itself.
-// Marks over the vertical scroll bar show where the current match and the highlighted ones are.
+// Marks over the vertical scroll bar show where the current match and the highlighted ones are. While there are any, a QPlainTextEdit's text is laid out in the background.
 // Highlights the counted matches in view and the band as extra selections, replacing only its own: the widget may hold others, such as a current line highlight.
 // The count is kept until the document's text changes.
 template <class TextEdit>
@@ -70,6 +71,7 @@ private:
 	QTextCursor _currentMatch; // The marked match, as long as it stays selected; null without one, once the text changes and after clearHighlights()
 	const QPointer<CurrentMatchOverlay> _currentMatchOverlay; // The viewport deletes it if the view goes first
 	const QPointer<CScrollBarMarks> _scrollBarMarks; // The scroll bar deletes it if the view goes first
+	QPointer<CBackgroundTextLayout> _backgroundLayout; // Null for a QTextEdit, which does this itself. The view deletes it if it goes first.
 	std::unique_ptr<ViewportPaintObserver> _paintObserver; // Also the context of the connections
 	std::optional<ShownHighlights> _shownHighlights; // Unknown after a new count
 	bool _highlight = false;

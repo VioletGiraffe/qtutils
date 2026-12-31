@@ -16,3 +16,15 @@ Known `QWidget` traps, and undocumented behavior that code built on this library
   - Dragging a handle while a pane is hidden records every pane's size anew from its last geometry
     (`QSplitter::moveSplitter()`); what a hidden pane keeps then was not checked. A two-pane splitter has no handle to drag
     while one of its panes is hidden.
+
+## `QPlainTextEdit`'s vertical scroll value is not a stable position
+
+- The value counts visual lines. A paragraph that is not laid out yet counts as one, however many lines it wraps to, and
+  paragraphs are laid out as they come into view. The same value is another place once more text is laid out.
+- Another width or wrap mode sets every paragraph back to one line. The value is clamped to the shorter range before Qt
+  reads the top line, so the view can jump to the end of the text. Another font keeps the old counts until each paragraph is
+  laid out again; when they shrink, the same clamping can move the view.
+  - Undocumented: read in `qplaintextedit.cpp` of Qt 6.12 (`QPlainTextEditPrivate::adjustScrollbars()`,
+    `QPlainTextDocumentLayoutPrivate::relayout()`).
+- Save and restore a position in the text instead: `CPlainTextEditWithLineNumbers::topPosition()` and `scrollTo()`. That class
+  also keeps its top line in place when its width or font changes.

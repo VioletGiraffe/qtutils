@@ -1,4 +1,5 @@
 #include "searchinterfaces.h"
+#include "cbackgroundtextlayout.h"
 #include "clightningfastviewer.h"
 #include "cscrollbarmarks.h"
 #include "searchmatchstyle.h"
@@ -344,6 +345,8 @@ CTextEditSearchInterface<TextEdit>::CTextEditSearchInterface(TextEdit& textEdit)
 	_paintObserver{ std::make_unique<ViewportPaintObserver>(*textEdit.viewport(), [this] { updateHighlights(); }) }
 {
 	_scrollBarMarks->setInteraction(matchMarkInteraction(*this));
+	if constexpr (std::is_same_v<TextEdit, QPlainTextEdit>)
+		_backgroundLayout = new CBackgroundTextLayout{ textEdit };
 
 	// Edits only: a format change leaves the matches where they are
 	QObject::connect(textEdit.document(), &QTextDocument::contentsChange, _paintObserver.get(), [this](int /*position*/, int charsRemoved, int charsAdded) {
@@ -375,6 +378,7 @@ CTextEditSearchInterface<TextEdit>::~CTextEditSearchInterface()
 	delete _currentMatchOverlay.data();
 	_scrollBarMarks->setInteraction({}); // Restores the scroll bar's cursor
 	delete _scrollBarMarks.data();
+	delete _backgroundLayout.data();
 	_textEdit.setExtraSelections(selectionsOtherThanHighlights(_textEdit));
 }
 
@@ -554,6 +558,8 @@ void CTextEditSearchInterface<TextEdit>::updateHighlights()
 	updateCurrentMatchOverlay();
 	const std::optional<MatchRange> currentMatch = isCurrentMatchSelected() ? std::optional<MatchRange>{ MatchRange{ _currentMatch.selectionStart(), _currentMatch.selectionEnd() - _currentMatch.selectionStart() } } : std::nullopt;
 	_scrollBarMarks->setMarks(_highlight && _matchCounting ? _matchCounting->matches : nullptr, currentMatch);
+	if (_backgroundLayout)
+		_backgroundLayout->setEnabled(currentMatch || (_highlight && _matchCounting && !_matchCounting->matches->empty()));
 
 	ShownHighlights highlights;
 	if (_highlight && _matchCounting)
