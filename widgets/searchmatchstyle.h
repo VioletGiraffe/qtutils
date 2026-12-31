@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cscrollbarmarks.h"
 #include "compiler/compiler_warnings_control.h"
 #include "theme/colorutils.h"
 
@@ -18,6 +19,8 @@ namespace SearchMatchStyle
 	inline constexpr QColor currentFrame{ 0xd9, 0x48, 0x0f };
 	inline constexpr QColor otherFill{ 0x58, 0xc3, 0x22 };
 	inline constexpr QColor text{ 0x00, 0x00, 0x00 }; // On either fill
+
+	inline constexpr CScrollBarMarks::Colors scrollBarMarks{ .mark = otherFill, .current = currentFill, .currentFrame = currentFrame };
 
 	// How far drawCurrentFrame() reaches outside the match
 	inline constexpr int frameOverhang = 1;

@@ -1,0 +1,304 @@
+#include "widgets/clightningfastviewer.h"
+#include "widgets/cscrollbarmarks.h"
+#include "widgets/searchinterfaces.h"
+#include "widgets/searchmatchstyle.h"
+#include "qtcore_helpers/catch_qt.hpp"
+
+
+// Submodule includes
+#include "compiler/compiler_warnings_control.h"
+
+
+DISABLE_COMPILER_WARNINGS
+#include <QAbstractTextDocumentLayout>
+#include <QByteArray>
+#include <QColor>
+#include <QDeadlineTimer>
+#include <QEventLoop>
+#include <QImage>
+#include <QPlainTextEdit>
+#include <QScrollBar>
+#include <QString>
+#include <QStyle>
+#include <QStyleOptionSlider>
+#include <QTextDocument>
+#include <QTextEdit>
+#include <QTimer>
+RESTORE_COMPILER_WARNINGS
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <memory>
+#include <optional>
+#include <vector>
+
+static QRect partOf(const QScrollBar& scrollBar, QStyle::SubControl part)
+{
+	QStyleOptionSlider option;
+	option.initFrom(&scrollBar);
+	option.orientation = scrollBar.orientation();
+	option.minimum = scrollBar.minimum();
+	option.maximum = scrollBar.maximum();
+	option.sliderPosition = scrollBar.sliderPosition();
+	option.sliderValue = scrollBar.value();
+	option.pageStep = scrollBar.pageStep();
+	return scrollBar.style()->subControlRect(QStyle::CC_ScrollBar, &option, part, &scrollBar);
+}
+
+// The marks are updated from a timer; in a QTextEdit, once the scroll range has not changed for 100 ms
+static void waitForMarks()
+{
+	QEventLoop loop;
+	QTimer::singleShot(200, &loop, &QEventLoop::quit);
+	loop.exec();
+}
+
+// The rows of the scroll bar with a pixel of this colour
+static std::vector<int> rowsPainted(QScrollBar& scrollBar, const QColor& color)
+{
+	const QImage image = scrollBar.grab().toImage();
+	std::vector<int> rows;
+	for (int y = 0; y < image.height(); ++y)
+	{
+		for (int x = 0; x < image.width(); ++x)
+		{
+			if (image.pixel(x, y) == color.rgb())
+			{
+				rows.push_back(y);
+				break;
+			}
+		}
+	}
+	return rows;
+}
+
+TEST_CASE("Every range has a mark at its place on the scroll bar", "[scrollbarmarks]")
+{
+	constexpr int64_t contentSize = 1'000'003;
+	QScrollBar scrollBar{ Qt::Vertical };
+	scrollBar.setAttribute(Qt::WA_DontShowOnScreen);
+	scrollBar.resize(16, 500);
+	scrollBar.setRange(0, 100);
+	auto* const marks = new CScrollBarMarks{ scrollBar, [](int64_t position) { return static_cast<double>(position) / contentSize; }, SearchMatchStyle::scrollBarMarks };
+	scrollBar.show();
+	const QRect groove = partOf(scrollBar, QStyle::SC_ScrollBarGroove);
+	const auto rowOf = [&groove](int64_t position) { return groove.top() + static_cast<int>(static_cast<double>(position) / contentSize * groove.height()); };
+
+	const auto matches = std::make_shared<MatchList>();
+	marks->setMarks(matches, std::nullopt);
+	waitForMarks();
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill).empty());
+
+	for (const int64_t position : { int64_t{ 0 }, int64_t{ 1 }, int64_t{ 333'333 }, int64_t{ 700'000 }, contentSize - 1 })
+		matches->push_back(MatchRange{ position, 1 });
+	marks->setMarks(matches, std::nullopt); // The same list, grown
+	waitForMarks();
+
+	std::vector<int> expected;
+	for (const MatchRange& match : *matches)
+	{
+		for (int row = rowOf(match.start) - 1; row <= rowOf(match.start) + 1; ++row)
+			expected.push_back(row);
+	}
+	std::ranges::sort(expected);
+	expected.erase(std::ranges::unique(expected).begin(), expected.end());
+	std::erase_if(expected, [&](int row) { return row < 0 || row >= scrollBar.height(); });
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill) == expected);
+
+	marks->setMarks(matches, 333'333);
+	waitForMarks();
+	const std::vector<int> current = rowsPainted(scrollBar, SearchMatchStyle::currentFill);
+	REQUIRE(!current.empty());
+	CHECK((current.front() + current.back()) / 2 == rowOf(333'333));
+
+	scrollBar.setRange(0, 0); // All of the content is in view
+	waitForMarks();
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill).empty());
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::currentFill).empty());
+
+	scrollBar.setRange(0, 100);
+	marks->setMarks(matches, std::nullopt); // The current match's mark covers others
+	waitForMarks();
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill) == expected);
+
+	marks->setMarks(nullptr, std::nullopt);
+	waitForMarks();
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill).empty());
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::currentFill).empty());
+}
+
+TEST_CASE("No place is looked up while the layout settles", "[scrollbarmarks]")
+{
+	const bool settling = GENERATE(false, true);
+	QScrollBar scrollBar{ Qt::Vertical };
+	scrollBar.setAttribute(Qt::WA_DontShowOnScreen);
+	scrollBar.resize(16, 500);
+	int lookups = 0;
+	const auto placeOf = [&lookups](int64_t /*position*/) {
+		++lookups;
+		return 0.5;
+	};
+	auto* const marks = new CScrollBarMarks{ scrollBar, placeOf, SearchMatchStyle::scrollBarMarks, settling ? std::chrono::hours{ 1 } : std::chrono::hours{ 0 } };
+	scrollBar.show();
+
+	scrollBar.setRange(0, 100);
+	marks->setMarks(nullptr, 1);
+	waitForMarks();
+	CHECK((lookups == 0) == settling);
+}
+
+TEST_CASE("Marks of a million ranges need few lookups", "[scrollbarmarks]")
+{
+	constexpr int64_t matchCount = 1'000'000;
+	QScrollBar scrollBar{ Qt::Vertical };
+	scrollBar.setAttribute(Qt::WA_DontShowOnScreen);
+	scrollBar.resize(16, 500);
+	scrollBar.setRange(0, 100);
+	int lookups = 0;
+	auto* const marks = new CScrollBarMarks{ scrollBar, [&lookups](int64_t position) {
+		++lookups;
+		return static_cast<double>(position) / matchCount;
+	}, SearchMatchStyle::scrollBarMarks };
+	scrollBar.show();
+
+	// None in the third quarter
+	const auto matches = std::make_shared<MatchList>();
+	for (int64_t position = 0; position < matchCount; ++position)
+	{
+		if (position < matchCount / 2 || position >= matchCount * 3 / 4)
+			matches->push_back(MatchRange{ position, 1 });
+	}
+	marks->setMarks(matches, std::nullopt);
+	waitForMarks();
+
+	const QRect groove = partOf(scrollBar, QStyle::SC_ScrollBarGroove);
+	const std::vector<int> painted = rowsPainted(scrollBar, SearchMatchStyle::otherFill);
+	CHECK(std::abs(static_cast<int>(painted.size()) - groove.height() * 3 / 4) <= 4);
+	CHECK(std::ranges::find(painted, groove.top() + groove.height() * 5 / 8) == painted.end());
+	CHECK(lookups < 30 * groove.height());
+}
+
+// "needle" on lines 100 and 300 of 400; the lines of the first half are long enough to wrap
+static QString textWithTwoNeedles()
+{
+	QString text;
+	for (int line = 0; line < 400; ++line)
+		text += (line < 200 ? QStringLiteral("some words ").repeated(20) : QStringLiteral("line")) + (line == 100 || line == 300 ? QStringLiteral(" needle\n") : QStringLiteral("\n"));
+	return text;
+}
+
+// Finds both matches: the current one's mark must be on the slider whenever the match is in view
+template <class View, class Search>
+static void checkMarksFollowMatches(View& view, Search& search)
+{
+	QScrollBar& scrollBar = *view.verticalScrollBar();
+	const QString pattern = QStringLiteral("needle");
+	const auto countHighlighted = [&](bool highlight) {
+		return search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, highlight).total;
+	};
+
+	const auto updateMarks = [&view] {
+		view.viewport()->grab(); // Its paint passes the matches on
+		waitForMarks();
+	};
+
+	updateMarks();
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::currentFill).empty());
+
+	std::vector<int> markCenters;
+	for (int i = 0; i < 2; ++i)
+	{
+		REQUIRE(search.find(pattern, {}) == FindResult::Found);
+		updateMarks();
+		const std::vector<int> rows = rowsPainted(scrollBar, SearchMatchStyle::currentFill);
+		REQUIRE(!rows.empty());
+		const int center = (rows.front() + rows.back()) / 2;
+		const QRect slider = partOf(scrollBar, QStyle::SC_ScrollBarSlider);
+		CAPTURE(i, center, slider.top(), slider.bottom());
+		CHECK(center >= slider.top());
+		CHECK(center <= slider.bottom());
+		CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill).empty());
+		markCenters.push_back(center);
+	}
+	CHECK(markCenters[1] - markCenters[0] > scrollBar.height() / 4);
+
+	REQUIRE(countHighlighted(true) == 2);
+	updateMarks();
+	const std::vector<int> others = rowsPainted(scrollBar, SearchMatchStyle::otherFill);
+	// The first match, above the current one. Not compared with markCenters[0]: QPlainTextEdit counts wrapped lines as it lays them out, which moves places.
+	REQUIRE(!others.empty());
+	CHECK(others.front() < markCenters[1] - scrollBar.height() / 8);
+
+	search.clearHighlights();
+	updateMarks();
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill).empty());
+	CHECK(!rowsPainted(scrollBar, SearchMatchStyle::currentFill).empty());
+}
+
+TEMPLATE_TEST_CASE("Scroll bar marks of a text edit follow its matches", "[scrollbarmarks][texteditsearch]", QPlainTextEdit, QTextEdit)
+{
+	TestType view;
+	view.setAttribute(Qt::WA_DontShowOnScreen);
+	view.resize(400, 400);
+	view.setPlainText(textWithTwoNeedles());
+	view.show();
+	view.document()->documentLayout()->documentSize(); // Finishes the layout, which QTextEdit does in timed steps
+	{
+		CTextEditSearchInterface<TestType> search{ view };
+		checkMarksFollowMatches(view, search);
+	}
+	CHECK(rowsPainted(*view.verticalScrollBar(), SearchMatchStyle::currentFill).empty());
+}
+
+TEMPLATE_TEST_CASE("Scroll bar marks survive a shorter text in a view that is not painted", "[scrollbarmarks][texteditsearch]", QPlainTextEdit, QTextEdit)
+{
+	TestType view;
+	view.setAttribute(Qt::WA_DontShowOnScreen);
+	view.resize(400, 400);
+	view.setPlainText(textWithTwoNeedles());
+	view.show();
+	CTextEditSearchInterface<TestType> search{ view };
+	REQUIRE(search.find(QStringLiteral("needle"), QTextDocument::FindBackward) == FindResult::FoundAfterWrapAround);
+	view.viewport()->grab();
+
+	view.hide();
+	view.setPlainText(QStringLiteral("x\n").repeated(200)); // Ends before the match's position, and still scrolls: marks are looked up only then
+	waitForMarks();
+	view.show();
+	view.viewport()->grab();
+	waitForMarks();
+	CHECK(rowsPainted(*view.verticalScrollBar(), SearchMatchStyle::currentFill).empty());
+}
+
+TEST_CASE("Matches in the rows of a table have marks at their places", "[scrollbarmarks][texteditsearch]")
+{
+	QString html = QStringLiteral("<table>");
+	for (int row = 0; row < 400; ++row)
+		html += QStringLiteral("<tr><td>cell</td><td>%1</td></tr>").arg(row == 100 || row == 300 ? QStringLiteral("needle") : QStringLiteral("other"));
+
+	QTextEdit view;
+	view.setAttribute(Qt::WA_DontShowOnScreen);
+	view.resize(400, 400);
+	view.setHtml(html + QStringLiteral("</table>"));
+	view.show();
+	view.document()->documentLayout()->documentSize(); // Finishes the layout, which QTextEdit does in timed steps
+	CTextEditSearchInterface<QTextEdit> search{ view };
+	checkMarksFollowMatches(view, search);
+}
+
+TEST_CASE("Scroll bar marks of the viewer follow its matches", "[scrollbarmarks][lightningviewer]")
+{
+	CLightningFastViewerWidget viewer;
+	viewer.setAttribute(Qt::WA_DontShowOnScreen);
+	viewer.resize(400, 400);
+	viewer.show();
+	if (GENERATE(false, true))
+		viewer.setData(textWithTwoNeedles().toLatin1() + QByteArray(20'000, 'x'));
+	else
+		viewer.setText(textWithTwoNeedles());
+
+	CLightningFastViewerSearchInterface search{ viewer };
+	checkMarksFollowMatches(viewer, search);
+}

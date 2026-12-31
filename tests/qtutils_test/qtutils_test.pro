@@ -50,6 +50,7 @@ SOURCES += \
 	lightningfastviewersearch_test.cpp \
 	markdownimport_test.cpp \
 	markdownwriter_test.cpp \
+	scrollbarmarks_test.cpp \
 	naturalsort_test.cpp \
 	rowselection_test.cpp \
 	scopedapplicationlog_test.cpp \

@@ -20,6 +20,7 @@ RESTORE_COMPILER_WARNINGS
 #include <utility>
 #include <vector>
 
+class CScrollBarMarks;
 class QMenu;
 class QPalette;
 
@@ -60,7 +61,7 @@ public:
 	[[nodiscard]] MatchDescription describeMatch(MatchRange match, qsizetype contextLength) const;
 	// Makes 'match' the current match, as find() stopping at it does
 	void selectMatch(MatchRange match);
-	// Paints the matches counted so far, besides the current one
+	// Paints the matches counted so far, besides the current one, and marks them over the vertical scroll bar
 	void setCountedMatchesHighlighted(bool highlighted);
 	void moveToStart();
 	void moveToEnd();
@@ -305,6 +306,7 @@ private:
 	std::optional<MatchRange> _currentMatch; // The last find() result; currentMatch() drops it once the cursor moves off
 	size_t _maxStoredMatches = maxStoredMatches;
 	bool _highlightCountedMatches = false;
+	CScrollBarMarks* _scrollBarMarks = nullptr; // A child of the vertical scroll bar
 	QPoint _dragPos;          // Last position of a drag in progress, in viewport coordinates
 	int _autoScrollTimer = 0; // startTimer id while a drag is past a viewport edge; 0 otherwise
 	bool _dragging = false;   // Set only by a press that landed on content, so a drag cannot resume an older selection

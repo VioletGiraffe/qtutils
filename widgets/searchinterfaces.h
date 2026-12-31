@@ -12,6 +12,7 @@ RESTORE_COMPILER_WARNINGS
 #include <optional>
 
 class CLightningFastViewerWidget;
+class CScrollBarMarks;
 class CurrentMatchOverlay;
 class QPlainTextEdit;
 class QTextEdit;
@@ -19,6 +20,7 @@ class ViewportPaintObserver;
 
 // CFindBar::SearchInterface over a QTextEdit or a QPlainTextEdit
 // The current match is the selection. While marked, its line has a band, and an overlay draws the match itself.
+// Marks over the vertical scroll bar show where the current match and the highlighted ones are.
 // Highlights the counted matches in view and the band as extra selections, replacing only its own: the widget may hold others, such as a current line highlight.
 // The count is kept until the document's text changes.
 template <class TextEdit>
@@ -67,6 +69,7 @@ private:
 	std::optional<MatchCounting> _matchCounting;
 	QTextCursor _currentMatch; // The marked match, as long as it stays selected; null without one and once the text changes
 	const QPointer<CurrentMatchOverlay> _currentMatchOverlay; // The viewport deletes it if the view goes first
+	const QPointer<CScrollBarMarks> _scrollBarMarks; // The scroll bar deletes it if the view goes first
 	std::unique_ptr<ViewportPaintObserver> _paintObserver; // Also the context of the connections
 	std::optional<ShownHighlights> _shownHighlights; // Unknown after a new count
 	bool _highlight = false;

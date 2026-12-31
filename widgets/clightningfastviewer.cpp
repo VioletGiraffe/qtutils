@@ -1,4 +1,5 @@
 #include "clightningfastviewer.h"
+#include "cscrollbarmarks.h"
 #include "searchmatchstyle.h"
 #include "assert/advanced_assert.h"
 
@@ -180,6 +181,8 @@ CLightningFastViewerWidget::CLightningFastViewerWidget(QWidget* parent)
 	setFocusPolicy(Qt::StrongFocus);
 	setMouseTracking(true);
 	viewport()->setMouseTracking(true);
+
+	_scrollBarMarks = new CScrollBarMarks{ *verticalScrollBar(), [this](int64_t offset) { return static_cast<double>(lineOfOffset(offset)) / qMax<qsizetype>(totalLines(), 1); }, SearchMatchStyle::scrollBarMarks };
 }
 
 void CLightningFastViewerWidget::setData(const QByteArray& bytes)
@@ -240,6 +243,7 @@ void CLightningFastViewerWidget::contentChanged()
 	_foldedData.clear();
 	_matchCounting.reset();
 	_currentMatch.reset();
+	_scrollBarMarks->setMarks(nullptr, std::nullopt);
 	_lineOffsets.clear();
 	_logicalLineNumbers.clear();
 	_columnCheckpoints.clear();
@@ -263,6 +267,8 @@ void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 	const qsizetype lastLine = qMin(firstLine + visibleLines() + 2, totalLines());
 
 	const std::optional<MatchRange> match = currentMatch();
+	_scrollBarMarks->setMarks(_highlightCountedMatches ? countedMatches() : nullptr, match ? std::optional<int64_t>{ match->start } : std::nullopt);
+
 	const qsizetype matchLine = match ? lineOfOffset(match->start) : -1;
 	if (matchLine >= firstLine && matchLine < lastLine)
 		painter.fillRect(0, static_cast<int>(matchLine - firstLine) * _lineHeight, viewport()->width(), _lineHeight, SearchMatchStyle::currentLineBand(palette().color(QPalette::Base)));

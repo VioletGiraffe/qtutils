@@ -1,8 +1,10 @@
 #include "searchinterfaces.h"
 #include "clightningfastviewer.h"
+#include "cscrollbarmarks.h"
 #include "searchmatchstyle.h"
 
 DISABLE_COMPILER_WARNINGS
+#include <QAbstractTextDocumentLayout>
 #include <QColor>
 #include <QCoreApplication>
 #include <QEvent>
@@ -12,6 +14,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QPointF>
 #include <QRect>
 #include <QRectF>
 #include <QRegion>
@@ -20,12 +23,14 @@ DISABLE_COMPILER_WARNINGS
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QTextEdit>
 #include <QTextLayout>
 #include <QWidget>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -184,6 +189,46 @@ static int scrollStepsToContext(const QTextEdit& view, int y)
 	return y - SearchMatchStyle::contextAbove(view.viewport()->height());
 }
 
+// The visual line of 'block' holding a position in it; 0 while the block is not laid out.
+// QTextLayout::lineForTextPosition() steps through the lines one by one, which is slow in a block of megabytes.
+static int lineInBlock(const QTextBlock& block, int positionInBlock)
+{
+	const QTextLayout& layout = *block.layout();
+	int line = 0;
+	for (int count = layout.lineCount(); count > 1;)
+	{
+		const int half = count / 2;
+		if (layout.lineAt(line + half).textStart() <= positionInBlock)
+		{
+			line += half;
+			count -= half;
+		}
+		else
+			count = half;
+	}
+	return line;
+}
+
+// How far down the view's content a position is, from 0 to 1
+static double placeInContent(const QPlainTextEdit& view, int position)
+{
+	const QTextBlock block = view.document()->findBlock(position);
+	return static_cast<double>(block.firstLineNumber() + lineInBlock(block, position - block.position())) / view.document()->lineCount();
+}
+
+static double placeInContent(const QTextEdit& view, int position)
+{
+	const QTextBlock block = view.document()->findBlock(position);
+	const double blockTop = view.document()->documentLayout()->blockBoundingRect(block).top(); // Lays the block out
+	const QTextLine line = block.layout()->lineAt(lineInBlock(block, position - block.position()));
+	const QScrollBar& scrollBar = *view.verticalScrollBar();
+	return (blockTop + (line.isValid() ? line.y() : 0.0)) / (scrollBar.maximum() + scrollBar.pageStep());
+}
+
+// QTextEdit lays a document out in timed steps, changing the scroll range with each. placeInContent() finishes the layout up to the position.
+template <class TextEdit>
+static constexpr std::chrono::milliseconds layoutSettleTime{ std::is_same_v<TextEdit, QTextEdit> ? 100 : 0 };
+
 // The next match of 'pattern' in 'text' at or after 'offset' as {index, length}; index -1 when there is none
 static std::pair<int, int> nextMatchIn(const QString& text, const QString& pattern, int offset, Qt::CaseSensitivity cs)
 {
@@ -268,6 +313,7 @@ template <class TextEdit>
 CTextEditSearchInterface<TextEdit>::CTextEditSearchInterface(TextEdit& textEdit) :
 	_textEdit{ textEdit },
 	_currentMatchOverlay{ new CurrentMatchOverlay{ *textEdit.viewport() } },
+	_scrollBarMarks{ new CScrollBarMarks{ *textEdit.verticalScrollBar(), [&textEdit](int64_t position) { return placeInContent(textEdit, static_cast<int>(position)); }, SearchMatchStyle::scrollBarMarks, layoutSettleTime<TextEdit> } },
 	_paintObserver{ std::make_unique<ViewportPaintObserver>(*textEdit.viewport(), [this] { updateHighlights(); }) }
 {
 	// Edits only: a format change leaves the matches where they are
@@ -276,6 +322,7 @@ CTextEditSearchInterface<TextEdit>::CTextEditSearchInterface(TextEdit& textEdit)
 		{
 			_matchCounting.reset();
 			_currentMatch = QTextCursor{};
+			_scrollBarMarks->setMarks(nullptr, std::nullopt); // Not left to the next paint: the old positions may be past the end of the new text
 		}
 	});
 
@@ -297,6 +344,7 @@ CTextEditSearchInterface<TextEdit>::~CTextEditSearchInterface()
 		return;
 
 	delete _currentMatchOverlay.data();
+	delete _scrollBarMarks.data();
 	_textEdit.setExtraSelections(selectionsOtherThanHighlights(_textEdit));
 }
 
@@ -470,6 +518,7 @@ template <class TextEdit>
 void CTextEditSearchInterface<TextEdit>::updateHighlights()
 {
 	updateCurrentMatchOverlay();
+	_scrollBarMarks->setMarks(_highlight && _matchCounting ? _matchCounting->matches : nullptr, isCurrentMatchSelected() ? std::optional<int64_t>{ _currentMatch.selectionStart() } : std::nullopt);
 
 	ShownHighlights highlights;
 	if (_highlight && _matchCounting)

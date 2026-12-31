@@ -8,6 +8,7 @@ HEADERS += \
     $$PWD/cfadingnotice.h \
     $$PWD/cfindbar.h \
     $$PWD/cfindmatchespopup.h \
+    $$PWD/cscrollbarmarks.h \
     $$PWD/findresult.h \
     $$PWD/searchinterfaces.h \
     $$PWD/searchmatchstyle.h \
@@ -35,6 +36,7 @@ SOURCES += \
     $$PWD/cfadingnotice.cpp \
     $$PWD/cfindbar.cpp \
     $$PWD/cfindmatchespopup.cpp \
+    $$PWD/cscrollbarmarks.cpp \
     $$PWD/findresult.cpp \
     $$PWD/searchinterfaces.cpp \
     $$PWD/cclickablelabel.cpp \
