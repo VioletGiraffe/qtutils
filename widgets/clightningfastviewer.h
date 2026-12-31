@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clightningfastviewer_glyphs.h"
+#include "cscrollbarmarks.h"
 #include "findresult.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -20,7 +21,6 @@ RESTORE_COMPILER_WARNINGS
 #include <utility>
 #include <vector>
 
-class CScrollBarMarks;
 class QMenu;
 class QPalette;
 
@@ -65,6 +65,8 @@ public:
 	void setCountedMatchesHighlighted(bool highlighted);
 	// Stops painting the counted matches and the current one, which the next find() still continues from
 	void clearMatchMarks();
+	// What the marks over the vertical scroll bar do; they ignore the mouse until set
+	void setMatchMarkInteraction(CScrollBarMarks::Interaction interaction);
 	void moveToStart();
 	void moveToEnd();
 

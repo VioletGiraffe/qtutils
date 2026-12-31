@@ -23,6 +23,8 @@ struct MatchRange
 {
 	int64_t start = 0;
 	int64_t length = 0;
+
+	[[nodiscard]] bool operator==(const MatchRange&) const = default;
 };
 
 // Grows without copying: a vector would briefly need up to three times the matches' memory
@@ -94,3 +96,13 @@ struct MatchDescription
 	int64_t matchStart = 0; // In 'excerpt'
 	int64_t matchLength = 0;
 };
+
+// An excerpt split around its match, on one line: tabs, line breaks and control characters are spaces
+struct MatchExcerptParts
+{
+	QString before;
+	QString match;
+	QString after;
+};
+
+[[nodiscard]] MatchExcerptParts excerptParts(const MatchDescription& description);

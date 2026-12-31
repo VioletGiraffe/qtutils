@@ -10,6 +10,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QEvent>
 #include <QFontMetrics>
 #include <QList>
+#include <QLocale>
 #include <QPainter>
 #include <QPalette>
 #include <QPlainTextEdit>
@@ -297,6 +298,10 @@ static bool isEmptyPattern(const QRegularExpression& pattern)
 	return pattern.pattern().isEmpty();
 }
 
+// Characters on either side of the match
+static constexpr int64_t toolTipContextLength = 40;
+static constexpr qsizetype maxToolTipMatchLength = 100;
+
 // Marks this interface's extra selections, telling them from the view's others
 static constexpr int searchHighlightProperty = QTextFormat::UserProperty + 1;
 
@@ -309,6 +314,28 @@ static QList<QTextEdit::ExtraSelection> selectionsOtherThanHighlights(const Text
 	return selections;
 }
 
+static QString matchMarkToolTip(CFindBar::SearchInterface& search, const CScrollBarMarks::Mark& mark)
+{
+	const MatchDescription description = search.describeMatch(mark.firstRange, toolTipContextLength);
+	const QString heading = mark.rangeCount > 1
+		? QCoreApplication::translate("CFindBar", "%1, the first of %2 matches here").arg(description.location, QLocale{}.toString(static_cast<qulonglong>(mark.rangeCount)))
+		: description.location;
+
+	const MatchExcerptParts excerpt = excerptParts(description);
+	const QString match = excerpt.match.size() > maxToolTipMatchLength ? excerpt.match.first(maxToolTipMatchLength) + QStringLiteral("...") : excerpt.match;
+	return QStringLiteral("<p style=\"white-space: pre\">%1<br>%2<b>%3</b>%4</p>")
+		.arg(heading.toHtmlEscaped(), excerpt.before.toHtmlEscaped(), match.toHtmlEscaped(), excerpt.after.toHtmlEscaped());
+}
+
+// A click on a match's scroll bar mark goes to the match, and the tooltip shows it
+static CScrollBarMarks::Interaction matchMarkInteraction(CFindBar::SearchInterface& search)
+{
+	return {
+		.onClicked = [&search](const CScrollBarMarks::Mark& mark) { search.pickMatch(mark.firstRange); },
+		.toolTip = [&search](const CScrollBarMarks::Mark& mark) { return matchMarkToolTip(search, mark); },
+	};
+}
+
 template <class TextEdit>
 CTextEditSearchInterface<TextEdit>::CTextEditSearchInterface(TextEdit& textEdit) :
 	_textEdit{ textEdit },
@@ -316,6 +343,8 @@ CTextEditSearchInterface<TextEdit>::CTextEditSearchInterface(TextEdit& textEdit)
 	_scrollBarMarks{ new CScrollBarMarks{ *textEdit.verticalScrollBar(), [&textEdit](int64_t position) { return placeInContent(textEdit, static_cast<int>(position)); }, SearchMatchStyle::scrollBarMarks, layoutSettleTime<TextEdit> } },
 	_paintObserver{ std::make_unique<ViewportPaintObserver>(*textEdit.viewport(), [this] { updateHighlights(); }) }
 {
+	_scrollBarMarks->setInteraction(matchMarkInteraction(*this));
+
 	// Edits only: a format change leaves the matches where they are
 	QObject::connect(textEdit.document(), &QTextDocument::contentsChange, _paintObserver.get(), [this](int /*position*/, int charsRemoved, int charsAdded) {
 		if (charsRemoved != 0 || charsAdded != 0)
@@ -344,6 +373,7 @@ CTextEditSearchInterface<TextEdit>::~CTextEditSearchInterface()
 		return;
 
 	delete _currentMatchOverlay.data();
+	_scrollBarMarks->setInteraction({}); // Restores the scroll bar's cursor
 	delete _scrollBarMarks.data();
 	_textEdit.setExtraSelections(selectionsOtherThanHighlights(_textEdit));
 }
@@ -442,10 +472,9 @@ MatchDescription CTextEditSearchInterface<TextEdit>::describeMatch(MatchRange ma
 	const int64_t from = std::max<int64_t>(match.start - contextLength, block.position());
 	const int64_t to = std::min<int64_t>(match.start + match.length + contextLength, block.position() + block.length() - 1); // Without the block separator
 
-	QTextCursor excerpt{ _textEdit.document() };
-	excerpt.setPosition(static_cast<int>(from));
-	excerpt.setPosition(static_cast<int>(to), QTextCursor::KeepAnchor);
-	return MatchDescription{ QCoreApplication::translate("CTextEditSearchInterface", "line %1").arg(block.blockNumber() + 1), excerpt.selectedText(), match.start - from, match.length };
+	// Not through a QTextCursor: setting its position lays the block out, which may change the line count and so move the scroll bar's slider and marks
+	const QString excerpt = block.text().mid(from - block.position(), to - from);
+	return MatchDescription{ QCoreApplication::translate("CTextEditSearchInterface", "line %1").arg(block.blockNumber() + 1), excerpt, match.start - from, match.length };
 }
 
 template <class TextEdit>
@@ -523,7 +552,8 @@ template <class TextEdit>
 void CTextEditSearchInterface<TextEdit>::updateHighlights()
 {
 	updateCurrentMatchOverlay();
-	_scrollBarMarks->setMarks(_highlight && _matchCounting ? _matchCounting->matches : nullptr, isCurrentMatchSelected() ? std::optional<int64_t>{ _currentMatch.selectionStart() } : std::nullopt);
+	const std::optional<MatchRange> currentMatch = isCurrentMatchSelected() ? std::optional<MatchRange>{ MatchRange{ _currentMatch.selectionStart(), _currentMatch.selectionEnd() - _currentMatch.selectionStart() } } : std::nullopt;
+	_scrollBarMarks->setMarks(_highlight && _matchCounting ? _matchCounting->matches : nullptr, currentMatch);
 
 	ShownHighlights highlights;
 	if (_highlight && _matchCounting)
@@ -534,9 +564,9 @@ void CTextEditSearchInterface<TextEdit>::updateHighlights()
 		const int lastVisible = _textEdit.cursorForPosition(viewportRect.bottomRight()).position();
 		highlights.matches = matchesOverlapping(*_matchCounting->matches, firstVisible, lastVisible + 1);
 	}
-	if (isCurrentMatchSelected())
+	if (currentMatch)
 	{
-		highlights.bandPosition = _currentMatch.selectionStart();
+		highlights.bandPosition = static_cast<int>(currentMatch->start);
 		highlights.bandColor = SearchMatchStyle::currentLineBand(_textEdit.palette().color(QPalette::Base));
 	}
 
@@ -590,44 +620,55 @@ void CTextEditSearchInterface<TextEdit>::updateCurrentMatchOverlay()
 template class CTextEditSearchInterface<QPlainTextEdit>;
 template class CTextEditSearchInterface<QTextEdit>;
 
+CLightningFastViewerSearchInterface::CLightningFastViewerSearchInterface(CLightningFastViewerWidget& viewer) : _viewer{ &viewer }
+{
+	viewer.setMatchMarkInteraction(matchMarkInteraction(*this));
+}
+
+CLightningFastViewerSearchInterface::~CLightningFastViewerSearchInterface()
+{
+	if (_viewer)
+		_viewer->setMatchMarkInteraction({});
+}
+
 FindResult CLightningFastViewerSearchInterface::find(const QString& pattern, QTextDocument::FindFlags flags)
 {
-	return _viewer.find(pattern, flags, /*wrapAround=*/true);
+	return _viewer->find(pattern, flags, /*wrapAround=*/true);
 }
 
 FindResult CLightningFastViewerSearchInterface::find(const QRegularExpression& pattern, QTextDocument::FindFlags flags)
 {
-	return _viewer.find(pattern, flags, /*wrapAround=*/true);
+	return _viewer->find(pattern, flags, /*wrapAround=*/true);
 }
 
 MatchCount CLightningFastViewerSearchInterface::countMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight)
 {
-	_viewer.setCountedMatchesHighlighted(highlight);
-	return _viewer.countMatches(pattern, flags, deadline);
+	_viewer->setCountedMatchesHighlighted(highlight);
+	return _viewer->countMatches(pattern, flags, deadline);
 }
 
 MatchCount CLightningFastViewerSearchInterface::countMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight)
 {
-	_viewer.setCountedMatchesHighlighted(highlight);
-	return _viewer.countMatches(pattern, flags, deadline);
+	_viewer->setCountedMatchesHighlighted(highlight);
+	return _viewer->countMatches(pattern, flags, deadline);
 }
 
 void CLightningFastViewerSearchInterface::clearHighlights()
 {
-	_viewer.clearMatchMarks();
+	_viewer->clearMatchMarks();
 }
 
 std::shared_ptr<const MatchList> CLightningFastViewerSearchInterface::countedMatches() const
 {
-	return _viewer.countedMatches();
+	return _viewer->countedMatches();
 }
 
 MatchDescription CLightningFastViewerSearchInterface::describeMatch(MatchRange match, int64_t contextLength)
 {
-	return _viewer.describeMatch(match, contextLength);
+	return _viewer->describeMatch(match, contextLength);
 }
 
 void CLightningFastViewerSearchInterface::selectMatch(MatchRange match)
 {
-	_viewer.selectMatch(match);
+	_viewer->selectMatch(match);
 }

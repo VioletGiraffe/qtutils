@@ -11,19 +11,28 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QAbstractTextDocumentLayout>
+#include <QApplication>
 #include <QByteArray>
 #include <QColor>
+#include <QCursor>
 #include <QDeadlineTimer>
+#include <QEvent>
 #include <QEventLoop>
+#include <QHelpEvent>
 #include <QImage>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QPoint>
+#include <QPointF>
 #include <QScrollBar>
 #include <QString>
 #include <QStyle>
+#include <QStyleFactory>
 #include <QStyleOptionSlider>
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolTip>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
@@ -107,7 +116,7 @@ TEST_CASE("Every range has a mark at its place on the scroll bar", "[scrollbarma
 	std::erase_if(expected, [&](int row) { return row < 0 || row >= scrollBar.height(); });
 	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill) == expected);
 
-	marks->setMarks(matches, 333'333);
+	marks->setMarks(matches, MatchRange{ 333'333, 1 });
 	waitForMarks();
 	const std::vector<int> current = rowsPainted(scrollBar, SearchMatchStyle::currentFill);
 	REQUIRE(!current.empty());
@@ -144,9 +153,223 @@ TEST_CASE("No place is looked up while the layout settles", "[scrollbarmarks]")
 	scrollBar.show();
 
 	scrollBar.setRange(0, 100);
-	marks->setMarks(nullptr, 1);
+	marks->setMarks(nullptr, MatchRange{ 1, 1 });
 	waitForMarks();
 	CHECK((lookups == 0) == settling);
+}
+
+static void sendMouse(QScrollBar& scrollBar, QEvent::Type type, int y, Qt::MouseButton button = Qt::NoButton, Qt::MouseButtons buttons = Qt::NoButton)
+{
+	const QPointF pos{ scrollBar.width() / 2.0, static_cast<double>(y) };
+	QMouseEvent event{ type, pos, scrollBar.mapToGlobal(pos), button, buttons, Qt::NoModifier };
+	QApplication::sendEvent(&scrollBar, &event);
+}
+
+static void click(QScrollBar& scrollBar, int y)
+{
+	sendMouse(scrollBar, QEvent::MouseButtonPress, y, Qt::LeftButton, Qt::LeftButton);
+	sendMouse(scrollBar, QEvent::MouseButtonRelease, y, Qt::LeftButton);
+}
+
+// Whether the mouse, where it was last moved to, is over a mark
+static bool isHovered(const QScrollBar& scrollBar)
+{
+	return scrollBar.cursor().shape() == Qt::PointingHandCursor;
+}
+
+// Moves the mouse down the scroll bar to the first mark
+static int hoverFirstMark(QScrollBar& scrollBar)
+{
+	int y = 0;
+	do
+		sendMouse(scrollBar, QEvent::MouseMove, y);
+	while (!isHovered(scrollBar) && ++y < scrollBar.height());
+	REQUIRE(y < scrollBar.height());
+	return y;
+}
+
+static QString toolTipAt(QScrollBar& scrollBar, int y)
+{
+	const QPoint pos{ scrollBar.width() / 2, y };
+	QHelpEvent help{ QEvent::ToolTip, pos, scrollBar.mapToGlobal(pos) };
+	QApplication::sendEvent(&scrollBar, &help);
+	return QToolTip::text();
+}
+
+TEST_CASE("Marks take the clicks close to them and leave the others to the scroll bar", "[scrollbarmarks][interaction]")
+{
+	constexpr int64_t contentSize = 1'000;
+	QScrollBar scrollBar{ Qt::Vertical };
+	scrollBar.setAttribute(Qt::WA_DontShowOnScreen);
+	scrollBar.resize(16, 500);
+	scrollBar.setRange(0, 900);
+	scrollBar.setPageStep(100);
+	auto* const marks = new CScrollBarMarks{ scrollBar, [](int64_t position) { return static_cast<double>(position) / contentSize; }, SearchMatchStyle::scrollBarMarks };
+	scrollBar.show();
+	const QRect groove = partOf(scrollBar, QStyle::SC_ScrollBarGroove);
+	const auto yOf = [&groove](int64_t position) { return groove.top() + static_cast<int>(position * groove.height() / contentSize); };
+
+	const auto matches = std::make_shared<MatchList>();
+	matches->push_back(MatchRange{ 20, 1 }); // Under the slider at the top
+	for (const int64_t start : { 500, 500, 500, 700 })
+		matches->push_back(MatchRange{ start, 1 });
+	const MatchRange current{ 800, 5 };
+	marks->setMarks(matches, current);
+	waitForMarks();
+
+	std::vector<CScrollBarMarks::Mark> clicked;
+	const auto isHoveredAt = [&scrollBar](int y) {
+		sendMouse(scrollBar, QEvent::MouseMove, y);
+		return isHovered(scrollBar);
+	};
+
+	SECTION("Not without an interaction")
+	{
+		CHECK(!isHoveredAt(yOf(500)));
+		click(scrollBar, yOf(500));
+		CHECK(scrollBar.value() != 0);
+	}
+
+	marks->setInteraction({ .onClicked = [&clicked](const CScrollBarMarks::Mark& mark) { clicked.push_back(mark); }, .toolTip = [](const CScrollBarMarks::Mark& mark) { return QString::number(mark.firstRange.start); } });
+
+	SECTION("On a mark and next to it")
+	{
+		for (const int offset : { 0, -4, 4 })
+		{
+			CAPTURE(offset);
+			clicked.clear();
+			CHECK(isHoveredAt(yOf(500) + offset));
+			click(scrollBar, yOf(500) + offset);
+			REQUIRE(clicked.size() == 1);
+			CHECK(clicked.front().firstRange == MatchRange{ 500, 1 });
+			CHECK(clicked.front().rangeCount == 3);
+			CHECK(scrollBar.value() == 0);
+			CHECK(!scrollBar.isSliderDown());
+		}
+	}
+	SECTION("On the current mark")
+	{
+		CHECK(isHoveredAt(yOf(800)));
+		click(scrollBar, yOf(800));
+		REQUIRE(clicked.size() == 1);
+		CHECK(clicked.front().firstRange == current);
+		CHECK(clicked.front().rangeCount == 1);
+	}
+	SECTION("Between marks")
+	{
+		CHECK(isHoveredAt(yOf(500)));
+		CHECK(!isHoveredAt(yOf(600)));
+		click(scrollBar, yOf(600));
+		CHECK(clicked.empty());
+		CHECK(scrollBar.value() != 0);
+	}
+	SECTION("Not on the slider")
+	{
+		CHECK(!isHoveredAt(yOf(20)));
+		sendMouse(scrollBar, QEvent::MouseButtonPress, yOf(20), Qt::LeftButton, Qt::LeftButton);
+		CHECK(scrollBar.isSliderDown());
+		sendMouse(scrollBar, QEvent::MouseButtonRelease, yOf(20), Qt::LeftButton);
+		CHECK(clicked.empty());
+	}
+	SECTION("Not while a change of the marks is pending")
+	{
+		marks->setMarks(nullptr, std::nullopt);
+		CHECK(!isHoveredAt(yOf(500)));
+		CHECK(!isHoveredAt(yOf(800)));
+		click(scrollBar, yOf(800));
+		CHECK(clicked.empty());
+	}
+	SECTION("Also while added ranges have no marks yet")
+	{
+		matches->push_back(MatchRange{ 900, 1 });
+		marks->setMarks(matches, current);
+		CHECK(isHoveredAt(yOf(500)));
+		click(scrollBar, yOf(500));
+		REQUIRE(clicked.size() == 1);
+		CHECK(clicked.front().firstRange == MatchRange{ 500, 1 });
+	}
+	SECTION("Not on a mark of a replaced list")
+	{
+		marks->setMarks(std::make_shared<MatchList>(), current);
+		CHECK(!isHoveredAt(yOf(500)));
+		CHECK(isHoveredAt(yOf(800)));
+	}
+	SECTION("Not on the mark of the previous current range")
+	{
+		marks->setMarks(matches, MatchRange{ 700, 1 });
+		CHECK(!isHoveredAt(yOf(800)));
+		CHECK(isHoveredAt(yOf(500)));
+	}
+	SECTION("Hovering follows the marks and the slider under a mouse at rest")
+	{
+		REQUIRE(isHoveredAt(yOf(500)));
+		matches->push_back(MatchRange{ 900, 1 });
+		marks->setMarks(matches, current);
+		waitForMarks();
+		CHECK(isHovered(scrollBar));
+
+		scrollBar.setValue(450); // The slider covers the mark
+		CHECK(!isHovered(scrollBar));
+		scrollBar.setValue(0);
+		CHECK(isHovered(scrollBar));
+
+		marks->setMarks(nullptr, current);
+		waitForMarks();
+		CHECK(!isHovered(scrollBar));
+	}
+	SECTION("The tooltip goes with the hovered mark")
+	{
+		REQUIRE(isHoveredAt(yOf(500)));
+		CHECK(toolTipAt(scrollBar, yOf(500)) == QStringLiteral("500"));
+		REQUIRE(isHoveredAt(yOf(800)));
+		CHECK(toolTipAt(scrollBar, yOf(800)) == QStringLiteral("800"));
+	}
+	SECTION("Hovering ends with the mouse gone")
+	{
+		REQUIRE(isHoveredAt(yOf(500)));
+		const QImage hovered = scrollBar.grab().toImage();
+		QEvent leave{ QEvent::Leave };
+		QApplication::sendEvent(&scrollBar, &leave);
+		CHECK(scrollBar.cursor().shape() != Qt::PointingHandCursor);
+		CHECK(scrollBar.grab().toImage() != hovered);
+	}
+}
+
+TEST_CASE("Marks leave the scroll bar's buttons alone", "[scrollbarmarks][interaction]")
+{
+	const std::unique_ptr<QStyle> styleWithButtons{ QStyleFactory::create(QStringLiteral("Fusion")) };
+	REQUIRE(styleWithButtons);
+	QScrollBar scrollBar{ Qt::Vertical };
+	scrollBar.setStyle(styleWithButtons.get());
+	scrollBar.setAttribute(Qt::WA_DontShowOnScreen);
+	scrollBar.resize(16, 500);
+	scrollBar.setRange(0, 900);
+	scrollBar.setPageStep(100);
+	scrollBar.setValue(450);
+	auto* const marks = new CScrollBarMarks{ scrollBar, [](int64_t position) { return static_cast<double>(position); }, SearchMatchStyle::scrollBarMarks };
+	scrollBar.show();
+	const QRect groove = partOf(scrollBar, QStyle::SC_ScrollBarGroove);
+	REQUIRE(groove.top() > 0);
+	REQUIRE(groove.bottom() < scrollBar.height() - 1);
+
+	int clicks = 0;
+	marks->setInteraction({ .onClicked = [&clicks](const CScrollBarMarks::Mark& /*mark*/) { ++clicks; }, .toolTip = {} });
+	const auto matches = std::make_shared<MatchList>();
+	matches->push_back(MatchRange{ 0, 1 }); // At the top end of the groove
+	matches->push_back(MatchRange{ 1, 1 }); // At the bottom end
+	marks->setMarks(matches, std::nullopt);
+	waitForMarks();
+
+	click(scrollBar, groove.top());
+	click(scrollBar, groove.bottom());
+	CHECK(clicks == 2);
+	CHECK(scrollBar.value() == 450);
+
+	click(scrollBar, groove.top() - 1);
+	CHECK(scrollBar.value() == 450 - scrollBar.singleStep());
+	click(scrollBar, groove.bottom() + 1);
+	CHECK(scrollBar.value() == 450);
+	CHECK(clicks == 2);
 }
 
 TEST_CASE("Marks of a million ranges need few lookups", "[scrollbarmarks]")
@@ -178,6 +401,12 @@ TEST_CASE("Marks of a million ranges need few lookups", "[scrollbarmarks]")
 	CHECK(std::abs(static_cast<int>(painted.size()) - groove.height() * 3 / 4) <= 4);
 	CHECK(std::ranges::find(painted, groove.top() + groove.height() * 5 / 8) == painted.end());
 	CHECK(lookups < 30 * groove.height());
+
+	// A mark counts the ranges of its row, skipped ones too
+	size_t rangesOfMark = 0;
+	marks->setInteraction({ .onClicked = [&rangesOfMark](const CScrollBarMarks::Mark& mark) { rangesOfMark = mark.rangeCount; }, .toolTip = {} });
+	click(scrollBar, groove.top() + groove.height() * 3 / 8);
+	CHECK(std::abs(static_cast<int64_t>(rangesOfMark) - matchCount / groove.height()) <= 1);
 }
 
 // "needle" on lines 100 and 300 of 400; the lines of the first half are long enough to wrap
@@ -301,4 +530,66 @@ TEST_CASE("Scroll bar marks of the viewer follow its matches", "[scrollbarmarks]
 
 	CLightningFastViewerSearchInterface search{ viewer };
 	checkMarksFollowMatches(viewer, search);
+}
+
+TEMPLATE_TEST_CASE("Marks of a text edit react to the mouse", "[scrollbarmarks][texteditsearch][interaction]", QPlainTextEdit, QTextEdit)
+{
+	TestType view;
+	view.setAttribute(Qt::WA_DontShowOnScreen);
+	view.resize(400, 400);
+	view.setPlainText(QStringLiteral("needle needle needle\n") + QStringLiteral("line\n").repeated(400) + QStringLiteral("needle\n"));
+	view.show();
+	view.document()->documentLayout()->documentSize(); // Finishes the layout, which QTextEdit does in timed steps
+	QScrollBar& scrollBar = *view.verticalScrollBar();
+
+	auto search = std::make_unique<CTextEditSearchInterface<TestType>>(view);
+	const QString pattern = QStringLiteral("needle");
+	REQUIRE(search->find(pattern, QTextDocument::FindBackward) == FindResult::FoundAfterWrapAround); // The last match
+	REQUIRE(search->countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, true).total == 4);
+	view.viewport()->grab(); // Its paint passes the matches on
+	waitForMarks();
+	const int y = hoverFirstMark(scrollBar);
+
+	SECTION("The tooltip tells how many matches the mark stands for")
+	{
+		const QString toolTip = toolTipAt(scrollBar, y);
+		CHECK(toolTip.contains(QStringLiteral("line 1, the first of 3 matches here<br>")));
+		CHECK(toolTip.contains(QStringLiteral("<b>needle</b> needle needle")));
+	}
+	SECTION("The hand cursor goes with the search interface")
+	{
+		search.reset();
+		CHECK(!isHovered(scrollBar));
+	}
+}
+
+TEST_CASE("A click on a mark of the viewer goes to its match", "[scrollbarmarks][lightningviewer][interaction]")
+{
+	CLightningFastViewerWidget viewer;
+	viewer.setAttribute(Qt::WA_DontShowOnScreen);
+	viewer.resize(400, 400);
+	viewer.show();
+	if (GENERATE(false, true))
+		viewer.setData(textWithTwoNeedles().toLatin1() + QByteArray(20'000, 'x'));
+	else
+		viewer.setText(textWithTwoNeedles());
+	QScrollBar& scrollBar = *viewer.verticalScrollBar();
+
+	CLightningFastViewerSearchInterface search{ viewer };
+	int picks = 0;
+	search.setOnMatchPicked([&picks] { ++picks; });
+	const QString pattern = QStringLiteral("needle");
+	const auto count = [&] { return search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, true); };
+	REQUIRE(search.find(pattern, QTextDocument::FindBackward) == FindResult::Found); // The last match: without a cursor, from the end
+	REQUIRE(count().number == 2);
+	viewer.viewport()->grab(); // Its paint passes the matches on
+	waitForMarks();
+
+	const int y = hoverFirstMark(scrollBar);
+	CHECK(toolTipAt(scrollBar, y).contains(QStringLiteral("<b>needle</b>")));
+	const int scrolledToLast = scrollBar.value();
+	click(scrollBar, y);
+	CHECK(picks == 1);
+	CHECK(count().number == 1);
+	CHECK(scrollBar.value() < scrolledToLast);
 }

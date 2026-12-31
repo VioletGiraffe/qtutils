@@ -105,17 +105,7 @@ void MatchRowDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opti
 	drawText(description.location, std::max(_locationColumnWidth, roundedUpTextWidth(opt.font, description.location)));
 	x += gap;
 
-	QString excerpt = description.excerpt;
-	for (QChar& ch : excerpt)
-	{
-		if (ch.isSpace() || ch.category() == QChar::Other_Control) // Tabs and line breaks would break the row's single line
-			ch = QLatin1Char{ ' ' };
-	}
-
-	const qsizetype matchStart = std::clamp<qsizetype>(description.matchStart, 0, excerpt.size());
-	const QString before = excerpt.left(matchStart);
-	const QString match = excerpt.mid(matchStart, description.matchLength);
-	const QString after = excerpt.mid(matchStart + match.size());
+	const auto [before, match, after] = excerptParts(description);
 
 	// The match keeps its place in view: the text before it is elided first
 	const int matchWidth = std::min(roundedUpTextWidth(boldFont, match), remainingWidth());

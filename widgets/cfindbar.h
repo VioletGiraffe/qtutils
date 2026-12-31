@@ -15,6 +15,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 class CFadingNotice;
@@ -66,6 +67,13 @@ public:
 		virtual MatchDescription describeMatch(MatchRange match, int64_t contextLength) = 0;
 		// Makes the match the current one, as a search stopping at it does
 		virtual void selectMatch(MatchRange match) = 0;
+
+		// Selects a match the user picked in the content, such as by its scroll bar mark, and reports that
+		void pickMatch(MatchRange match);
+		void setOnMatchPicked(std::function<void ()> onMatchPicked);
+
+	private:
+		std::function<void ()> _onMatchPicked;
 	};
 
 	struct Keys

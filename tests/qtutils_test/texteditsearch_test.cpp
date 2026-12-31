@@ -17,9 +17,11 @@ DISABLE_COMPILER_WARNINGS
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QString>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QTextLayout>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
@@ -338,4 +340,20 @@ TEMPLATE_TEST_CASE("Find scrolls sideways to show all of the match", "[textedits
 
 	REQUIRE(search.find(pattern, {}) == FindResult::Found);
 	CHECK(scrollBar.value() == 0);
+}
+
+TEST_CASE("Describing a match lays out no text", "[texteditsearch]")
+{
+	QPlainTextEdit view;
+	showWithText(view, (QStringLiteral("some words ").repeated(20) + QStringLiteral("needle, more words\n")).repeated(200));
+	view.viewport()->grab();
+	CTextEditSearchInterface<QPlainTextEdit> search{ view };
+	const QTextBlock block = view.document()->findBlockByNumber(100);
+	const int lineCount = view.document()->lineCount();
+
+	const MatchDescription description = search.describeMatch({ block.position() + 220, 6 }, 10);
+	CHECK(description.excerpt == QStringLiteral("ome words needle, more wor"));
+	CHECK(description.excerpt.mid(description.matchStart, description.matchLength) == QStringLiteral("needle"));
+	CHECK(view.document()->lineCount() == lineCount);
+	CHECK(block.layout()->lineCount() == 0);
 }

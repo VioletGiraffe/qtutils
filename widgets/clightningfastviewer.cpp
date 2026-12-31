@@ -1,5 +1,4 @@
 #include "clightningfastviewer.h"
-#include "cscrollbarmarks.h"
 #include "searchmatchstyle.h"
 #include "assert/advanced_assert.h"
 
@@ -267,7 +266,7 @@ void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 	const qsizetype lastLine = qMin(firstLine + visibleLines() + 2, totalLines());
 
 	const std::optional<MatchRange> match = markedMatch();
-	_scrollBarMarks->setMarks(_highlightCountedMatches ? countedMatches() : nullptr, match ? std::optional<int64_t>{ match->start } : std::nullopt);
+	_scrollBarMarks->setMarks(_highlightCountedMatches ? countedMatches() : nullptr, match);
 
 	const qsizetype matchLine = match ? lineOfOffset(match->start) : -1;
 	if (matchLine >= firstLine && matchLine < lastLine)
@@ -1877,6 +1876,11 @@ void CLightningFastViewerWidget::setCountedMatchesHighlighted(bool highlighted)
 
 	_highlightCountedMatches = highlighted;
 	viewport()->update();
+}
+
+void CLightningFastViewerWidget::setMatchMarkInteraction(CScrollBarMarks::Interaction interaction)
+{
+	_scrollBarMarks->setInteraction(std::move(interaction));
 }
 
 void CLightningFastViewerWidget::clearMatchMarks()

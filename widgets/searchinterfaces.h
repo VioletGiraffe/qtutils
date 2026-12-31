@@ -81,7 +81,8 @@ extern template class CTextEditSearchInterface<QTextEdit>;
 class CLightningFastViewerSearchInterface final : public CFindBar::SearchInterface
 {
 public:
-	explicit CLightningFastViewerSearchInterface(CLightningFastViewerWidget& viewer) noexcept : _viewer{ viewer } {}
+	explicit CLightningFastViewerSearchInterface(CLightningFastViewerWidget& viewer);
+	~CLightningFastViewerSearchInterface() override;
 
 	FindResult find(const QString& pattern, QTextDocument::FindFlags flags) override;
 	FindResult find(const QRegularExpression& pattern, QTextDocument::FindFlags flags) override;
@@ -93,5 +94,5 @@ public:
 	void selectMatch(MatchRange match) override;
 
 private:
-	CLightningFastViewerWidget& _viewer;
+	const QPointer<CLightningFastViewerWidget> _viewer; // The search interface may outlive the view
 };

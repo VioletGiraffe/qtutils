@@ -13,6 +13,10 @@ DISABLE_COMPILER_WARNINGS
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QCursor>
+#include <QEvent>
+#include <QHelpEvent>
+#include <QLabel>
 #include <QList>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
@@ -25,6 +29,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QString>
 #include <QTextCursor>
 #include <QToolButton>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QWidget>
 RESTORE_COMPILER_WARNINGS
@@ -233,4 +238,44 @@ TEST_CASE("Opening the match list does not enlarge a short window", "[findmatche
 	popup->close();
 	CHECK(window.host.geometry() == hostBefore);
 	CHECK(window.view->geometry() == viewBefore);
+}
+
+TEST_CASE("A click on a match's scroll bar mark selects the match and numbers it", "[findbar][scrollbarmarks]")
+{
+	const FindBarHost window{ true, 200 };
+	QScrollBar& scrollBar = *window.view->verticalScrollBar();
+	const auto sendMouse = [&scrollBar](QEvent::Type type, int y, Qt::MouseButton button, Qt::MouseButtons buttons) {
+		const QPointF pos{ scrollBar.width() / 2.0, static_cast<double>(y) };
+		QMouseEvent event{ type, pos, scrollBar.mapToGlobal(pos), button, buttons, Qt::NoModifier };
+		QApplication::sendEvent(&scrollBar, &event);
+	};
+	const auto countText = [&window] {
+		for (const QLabel* const label : window.bar->findChildren<QLabel*>())
+		{
+			if (label->text().contains(u'/'))
+				return label->text();
+		}
+		return QString{};
+	};
+
+	window.view->viewport()->grab(); // Its paint passes the matches on to the marks, which update from a timer
+	QApplication::processEvents();
+	REQUIRE(countText() == QStringLiteral("200/200"));
+
+	int y = 0;
+	while (y < scrollBar.height() && scrollBar.cursor().shape() != Qt::PointingHandCursor)
+		sendMouse(QEvent::MouseMove, ++y, Qt::NoButton, Qt::NoButton);
+	REQUIRE(y < scrollBar.height());
+
+	const QPoint hoveredPoint{ scrollBar.width() / 2, y };
+	QHelpEvent help{ QEvent::ToolTip, hoveredPoint, scrollBar.mapToGlobal(hoveredPoint) };
+	QApplication::sendEvent(&scrollBar, &help);
+	CHECK(QToolTip::text().contains(QStringLiteral("line 1<br>")));
+	CHECK(QToolTip::text().contains(QStringLiteral("<b>needle</b>")));
+
+	sendMouse(QEvent::MouseButtonPress, y, Qt::LeftButton, Qt::LeftButton);
+	sendMouse(QEvent::MouseButtonRelease, y, Qt::LeftButton, Qt::NoButton);
+	CHECK(window.view->textCursor().selectionStart() == 0);
+	CHECK(window.view->textCursor().selectedText() == QStringLiteral("needle"));
+	CHECK(countText() == QStringLiteral("1/200"));
 }

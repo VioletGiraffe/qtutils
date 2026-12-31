@@ -1,5 +1,11 @@
 #include "findresult.h"
 
+DISABLE_COMPILER_WARNINGS
+#include <QChar>
+RESTORE_COMPILER_WARNINGS
+
+#include <algorithm>
+
 // The index of the first match 'isBefore' is false for. std::partition_point would step through the matches one by one.
 template <typename Predicate>
 static size_t firstIndexNotBefore(const MatchList& matches, const Predicate& isBefore)
@@ -88,4 +94,18 @@ MatchIndexRange matchesOverlapping(const MatchList& matches, int64_t from, int64
 		++range.count;
 
 	return !range.empty() ? range : MatchIndexRange{};
+}
+
+MatchExcerptParts excerptParts(const MatchDescription& description)
+{
+	QString excerpt = description.excerpt;
+	for (QChar& ch : excerpt)
+	{
+		if (ch.isSpace() || ch.category() == QChar::Other_Control)
+			ch = QLatin1Char{ ' ' };
+	}
+
+	const qsizetype matchStart = std::clamp<qsizetype>(description.matchStart, 0, excerpt.size());
+	const QString match = excerpt.mid(matchStart, description.matchLength);
+	return { .before = excerpt.left(matchStart), .match = match, .after = excerpt.mid(matchStart + match.size()) };
 }

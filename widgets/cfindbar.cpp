@@ -143,6 +143,20 @@ void CFindBar::setSearchInterface(std::unique_ptr<SearchInterface> searchInterfa
 {
 	clearStatus();
 	_searchInterface = std::move(searchInterface);
+	if (_searchInterface)
+		_searchInterface->setOnMatchPicked([this] { showMatchCount(countMatchesUntil(QDeadlineTimer{})); }); // Numbers the picked match
+}
+
+void CFindBar::SearchInterface::pickMatch(MatchRange match)
+{
+	selectMatch(match);
+	if (_onMatchPicked)
+		_onMatchPicked();
+}
+
+void CFindBar::SearchInterface::setOnMatchPicked(std::function<void ()> onMatchPicked)
+{
+	_onMatchPicked = std::move(onMatchPicked);
 }
 
 QList<QAction*> CFindBar::findActions() const
