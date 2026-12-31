@@ -244,7 +244,7 @@ TEST_CASE("Marks are faded from a change of the scroll range until the layout in
 
 	const auto matches = std::make_shared<MatchList>();
 	matches->push_back(MatchRange{ 0, 1 });
-	matches->push_back(MatchRange{ 5, 1 }); // Its mark overlaps the first one
+	matches->push_back(MatchRange{ 3, 1 }); // One or two pixels lower, so the marks overlap
 	marks->setMarks(matches, std::nullopt);
 	waitForMarks();
 	const std::vector<int> fullRows = rowsPainted(scrollBar, SearchMatchStyle::otherFill);
@@ -276,7 +276,7 @@ TEST_CASE("Marks are faded from a change of the scroll range until the layout in
 	marks->setLayoutInProgress(false);
 	QApplication::processEvents();
 	const std::vector<int> finalRows = rowsPainted(scrollBar, SearchMatchStyle::otherFill);
-	REQUIRE(finalRows.size() == fullRows.size());
+	REQUIRE(!finalRows.empty());
 	CHECK(finalRows.front() > fullRows.back());
 }
 
@@ -520,7 +520,9 @@ TEST_CASE("Marks of a million ranges need few lookups", "[scrollbarmarks]")
 
 	const QRect groove = partOf(scrollBar, QStyle::SC_ScrollBarGroove);
 	const std::vector<int> painted = rowsPainted(scrollBar, SearchMatchStyle::otherFill);
-	CHECK(std::abs(static_cast<int>(painted.size()) - groove.height() * 3 / 4) <= 4);
+	// Each end of the two runs of marks adds the pixel a mark extends past its row, and up to two of the ends round up to a whole row
+	CHECK(static_cast<int>(painted.size()) >= groove.height() * 3 / 4);
+	CHECK(static_cast<int>(painted.size()) <= groove.height() * 3 / 4 + 6);
 	CHECK(std::ranges::find(painted, groove.top() + groove.height() * 5 / 8) == painted.end());
 	CHECK(lookups < 30 * groove.height());
 

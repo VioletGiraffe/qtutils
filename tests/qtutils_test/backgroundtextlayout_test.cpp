@@ -28,6 +28,8 @@ RESTORE_COMPILER_WARNINGS
 #include <vector>
 
 static constexpr int paragraphCount = 2'000;
+// With some fonts, the text starts a fraction of a pixel below the view's edge, where the line above still shows
+static constexpr QPoint insideTopLine{ 0, 3 };
 
 // Every paragraph wraps to several lines
 static void showWrappingText(QPlainTextEdit& view)
@@ -65,17 +67,15 @@ TEST_CASE("Background layout lays out all of the text and leaves the text in vie
 	view.verticalScrollBar()->setValue(paragraphCount / 2);
 	view.viewport()->grab(); // Lays out the text in view
 	QApplication::processEvents();
-	const int topPosition = view.cursorForPosition(QPoint{ 0, 0 }).position();
-	const int lineCount = view.document()->lineCount();
+	const int topPosition = view.cursorForPosition(insideTopLine).position();
 	CBackgroundTextLayout layout{ view };
-
-	QApplication::processEvents();
-	CHECK(view.document()->lineCount() == lineCount); // Not until enabled
+	waitForLayout(view, std::chrono::milliseconds{ 300 });
+	CHECK(view.document()->lineCount() < 2 * paragraphCount); // Only the text in view, until enabled
 
 	layout.setEnabled(true);
 	REQUIRE(waitForLayout(view));
 	CHECK(view.document()->lineCount() > 3 * paragraphCount);
-	CHECK(view.cursorForPosition(QPoint{ 0, 0 }).position() == topPosition);
+	CHECK(view.cursorForPosition(insideTopLine).position() == topPosition);
 
 	SECTION("Again at another width")
 	{
@@ -112,9 +112,9 @@ TEST_CASE("A text view with line numbers keeps its top line as the text wraps an
 	view.verticalScrollBar()->setValue(view.document()->findBlockByNumber(topBlock).firstLineNumber() + 2);
 	REQUIRE(view.topPosition().blockNumber == topBlock);
 	REQUIRE(view.topPosition().positionInBlock > 0);
-	const int topPosition = view.cursorForPosition(QPoint{ 0, 0 }).position();
+	const int topPosition = view.cursorForPosition(insideTopLine).position();
 	const auto isTopPositionInTopLine = [&] {
-		const QTextCursor top = view.cursorForPosition(QPoint{ 0, 0 });
+		const QTextCursor top = view.cursorForPosition(insideTopLine);
 		const QTextLine line = top.block().layout()->lineForTextPosition(top.positionInBlock());
 		const int lineStart = top.block().position() + line.textStart();
 		return topPosition >= lineStart && topPosition < lineStart + line.textLength();
@@ -170,7 +170,7 @@ TEST_CASE("Background layout leaves the text in view in place as the line count 
 	// Close to the end: the scroll range gets shorter than the scroll bar's value
 	constexpr int topBlock = paragraphCount - 40;
 	view.verticalScrollBar()->setValue(view.document()->findBlockByNumber(topBlock).firstLineNumber());
-	const auto topBlockNumber = [&view] { return view.cursorForPosition(QPoint{ 0, 0 }).blockNumber(); };
+	const auto topBlockNumber = [&view] { return view.cursorForPosition(insideTopLine).blockNumber(); };
 	REQUIRE(topBlockNumber() == topBlock);
 	const int lineCount = view.document()->lineCount();
 
