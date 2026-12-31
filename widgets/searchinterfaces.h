@@ -67,7 +67,7 @@ private:
 
 	TextEdit& _textEdit;
 	std::optional<MatchCounting> _matchCounting;
-	QTextCursor _currentMatch; // The marked match, as long as it stays selected; null without one and once the text changes
+	QTextCursor _currentMatch; // The marked match, as long as it stays selected; null without one, once the text changes and after clearHighlights()
 	const QPointer<CurrentMatchOverlay> _currentMatchOverlay; // The viewport deletes it if the view goes first
 	const QPointer<CScrollBarMarks> _scrollBarMarks; // The scroll bar deletes it if the view goes first
 	std::unique_ptr<ViewportPaintObserver> _paintObserver; // Also the context of the connections

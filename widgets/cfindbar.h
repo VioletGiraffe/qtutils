@@ -55,7 +55,7 @@ public:
 		// highlight: also highlight them, until the next count or clearHighlights()
 		virtual MatchCount countMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) = 0;
 		virtual MatchCount countMatches(const QRegularExpression& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) = 0;
-		// Clears the highlights of the counted matches. The current match stays marked until the cursor moves off it or the content changes.
+		// Clears the highlights of the counted matches and the mark of the current one. The next find still continues from the current match.
 		virtual void clearHighlights() = 0;
 		// The matches the last count stored, in order; null before any count
 		[[nodiscard]] virtual std::shared_ptr<const MatchList> countedMatches() const = 0;
@@ -84,7 +84,7 @@ public:
 	// Shows the bar and focuses the pattern field, its text selected
 	void activate();
 
-	// Clears the match count, its highlights, the search message and the pattern's error tint; the host calls this when the searched content changes
+	// Clears the match count, the marks of the matches, the search message and the pattern's error tint; the host calls this when the searched content changes
 	void clearStatus();
 
 protected:

@@ -266,7 +266,7 @@ void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 	const qsizetype firstLine = verticalScrollBar()->value();
 	const qsizetype lastLine = qMin(firstLine + visibleLines() + 2, totalLines());
 
-	const std::optional<MatchRange> match = currentMatch();
+	const std::optional<MatchRange> match = markedMatch();
 	_scrollBarMarks->setMarks(_highlightCountedMatches ? countedMatches() : nullptr, match ? std::optional<int64_t>{ match->start } : std::nullopt);
 
 	const qsizetype matchLine = match ? lineOfOffset(match->start) : -1;
@@ -1227,7 +1227,7 @@ void CLightningFastViewerWidget::selectAll()
 CLightningFastViewerWidget::Highlight CLightningFastViewerWidget::highlightAt(qsizetype offset) const
 {
 	// Only the cursor block can overlap the current match, which paints over it: the cursor stands at the match start anyway
-	if (const std::optional<MatchRange> match = currentMatch(); match && offset >= match->start && offset < match->start + match->length)
+	if (const std::optional<MatchRange> match = markedMatch(); match && offset >= match->start && offset < match->start + match->length)
 		return Highlight::CurrentMatch;
 
 	if (isSelected(offset))
@@ -1659,9 +1659,15 @@ std::optional<MatchRange> CLightningFastViewerWidget::currentMatch() const
 	return std::nullopt;
 }
 
+std::optional<MatchRange> CLightningFastViewerWidget::markedMatch() const
+{
+	return _currentMatchMarked ? currentMatch() : std::nullopt;
+}
+
 void CLightningFastViewerWidget::setCurrentMatch(qsizetype start, qsizetype length)
 {
 	_currentMatch = MatchRange{ start, length };
+	_currentMatchMarked = true;
 	_selection.selectRange(start, 0, Region::Ascii);
 	scrollToMatch(*_currentMatch);
 	viewport()->update();
@@ -1870,6 +1876,13 @@ void CLightningFastViewerWidget::setCountedMatchesHighlighted(bool highlighted)
 		return;
 
 	_highlightCountedMatches = highlighted;
+	viewport()->update();
+}
+
+void CLightningFastViewerWidget::clearMatchMarks()
+{
+	_highlightCountedMatches = false;
+	_currentMatchMarked = false;
 	viewport()->update();
 }
 

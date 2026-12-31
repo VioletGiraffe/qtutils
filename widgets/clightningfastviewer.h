@@ -63,6 +63,8 @@ public:
 	void selectMatch(MatchRange match);
 	// Paints the matches counted so far, besides the current one, and marks them over the vertical scroll bar
 	void setCountedMatchesHighlighted(bool highlighted);
+	// Stops painting the counted matches and the current one, which the next find() still continues from
+	void clearMatchMarks();
 	void moveToStart();
 	void moveToEnd();
 
@@ -172,6 +174,8 @@ private:
 
 	// The match find() stopped at, while the cursor stays unselected at its start
 	[[nodiscard]] std::optional<MatchRange> currentMatch() const;
+	// currentMatch(), unless its mark is cleared
+	[[nodiscard]] std::optional<MatchRange> markedMatch() const;
 	void setCurrentMatch(qsizetype start, qsizetype length);
 	[[nodiscard]] qsizetype searchStartOffset(bool backward, qsizetype haystackSize) const;
 	// The text a regex search runs over. In hex mode the bytes are converted once and kept until the content changes.
@@ -304,6 +308,7 @@ private:
 	Selection _selection;
 	std::optional<MatchCounting> _matchCounting; // Of the last pattern countMatches() was given, until the content changes
 	std::optional<MatchRange> _currentMatch; // The last find() result; currentMatch() drops it once the cursor moves off
+	bool _currentMatchMarked = false;
 	size_t _maxStoredMatches = maxStoredMatches;
 	bool _highlightCountedMatches = false;
 	CScrollBarMarks* _scrollBarMarks = nullptr; // A child of the vertical scroll bar

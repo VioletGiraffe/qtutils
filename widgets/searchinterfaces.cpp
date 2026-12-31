@@ -424,6 +424,7 @@ template <class TextEdit>
 void CTextEditSearchInterface<TextEdit>::clearHighlights()
 {
 	_highlight = false;
+	_currentMatch = QTextCursor{};
 	updateHighlights();
 }
 
@@ -609,7 +610,7 @@ MatchCount CLightningFastViewerSearchInterface::countMatches(const QRegularExpre
 
 void CLightningFastViewerSearchInterface::clearHighlights()
 {
-	_viewer.setCountedMatchesHighlighted(false);
+	_viewer.clearMatchMarks();
 }
 
 std::shared_ptr<const MatchList> CLightningFastViewerSearchInterface::countedMatches() const

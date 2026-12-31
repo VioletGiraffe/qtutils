@@ -210,14 +210,15 @@ TEMPLATE_TEST_CASE("Current match is marked while it stays selected", "[textedit
 		view.setTextCursor(match);
 		CHECK(paintedPixels(view, SearchMatchStyle::currentFill) == 0);
 	}
-	SECTION("After the highlights are cleared")
+	SECTION("Until the highlights are cleared")
 	{
 		REQUIRE(search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, true).total == 2);
 		REQUIRE(paintedPixels(view, SearchMatchStyle::otherFill) > 0);
 		search.clearHighlights();
 		CHECK(paintedPixels(view, SearchMatchStyle::otherFill) == 0);
-		CHECK(paintedPixels(view, SearchMatchStyle::currentFill) == matchPixels);
-		CHECK(paintedPixels(view, band) == bandPixels);
+		CHECK(paintedPixels(view, SearchMatchStyle::currentFill) == 0);
+		CHECK(paintedPixels(view, band) == 0);
+		CHECK(view.textCursor().selectedText() == pattern);
 	}
 	SECTION("Until the match is typed over")
 	{

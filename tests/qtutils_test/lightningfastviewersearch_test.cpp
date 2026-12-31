@@ -297,6 +297,17 @@ TEST_CASE("Current match has its own fill and frame and a line band", "[lightnin
 	viewer.setCountedMatchesHighlighted(false);
 	CHECK(rowsPainted(viewer, SearchMatchStyle::otherFill).empty());
 	CHECK(rowsPainted(viewer, SearchMatchStyle::currentFill) == matchRows);
+
+	viewer.clearMatchMarks();
+	CHECK(rowsPainted(viewer, SearchMatchStyle::currentFill).empty());
+	CHECK(rowsPainted(viewer, SearchMatchStyle::currentFrame).empty());
+	CHECK(rowsPainted(viewer, band).empty());
+
+	// Continues from the match whose mark was cleared
+	REQUIRE(viewer.find(QStringLiteral("needle")) == FindResult::Found);
+	const std::vector<int> nextMatchRows = rowsPainted(viewer, SearchMatchStyle::currentFill);
+	REQUIRE(!nextMatchRows.empty());
+	CHECK(nextMatchRows.front() > matchRows.back());
 }
 
 TEST_CASE("Find in the viewer scrolls only to a match out of view and shows its context", "[lightningviewer][scroll]")

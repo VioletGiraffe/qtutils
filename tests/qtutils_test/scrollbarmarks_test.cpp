@@ -234,7 +234,7 @@ static void checkMarksFollowMatches(View& view, Search& search)
 	search.clearHighlights();
 	updateMarks();
 	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill).empty());
-	CHECK(!rowsPainted(scrollBar, SearchMatchStyle::currentFill).empty());
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::currentFill).empty());
 }
 
 TEMPLATE_TEST_CASE("Scroll bar marks of a text edit follow its matches", "[scrollbarmarks][texteditsearch]", QPlainTextEdit, QTextEdit)
