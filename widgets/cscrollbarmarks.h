@@ -21,6 +21,7 @@ RESTORE_COMPILER_WARNINGS
 #include <vector>
 
 class QMouseEvent;
+class QPainter;
 class QScrollBar;
 class QTimer;
 
@@ -63,6 +64,10 @@ public:
 	// Cheap when nothing changed, so it may be called on every paint.
 	void setMarks(std::shared_ptr<const MatchList> ranges, std::optional<MatchRange> current);
 
+	// While the content is being laid out, the marks move as the scroll range changes: they are faded from its first change until the layout is done.
+	// Not needed with a layoutSettleTime.
+	void setLayoutInProgress(bool inProgress);
+
 	// Makes the marks clickable; empty to leave all mouse input to the scroll bar.
 	// A mark also takes the clicks close to it, but none on the slider, which stays draggable, or on the scroll bar's buttons.
 	void setInteraction(Interaction interaction);
@@ -95,6 +100,8 @@ private:
 	// Marks and the slider can move under a mouse at rest
 	void updateHovered();
 
+	void paintMarks(QPainter& painter) const;
+
 	void onContentLayoutChanged();
 	void rebuild();
 	void rebuildRows();
@@ -112,6 +119,9 @@ private:
 	std::shared_ptr<const MatchList> _ranges;
 	size_t _rangeCount = 0; // Of _ranges when it was last set
 	std::optional<MatchRange> _current;
+
+	bool _layoutInProgress = false;
+	bool _faded = false;
 
 	Interaction _interaction;
 	std::optional<QPoint> _mousePos; // None outside the scroll bar and while a button is down

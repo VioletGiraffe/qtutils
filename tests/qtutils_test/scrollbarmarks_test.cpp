@@ -30,8 +30,10 @@ DISABLE_COMPILER_WARNINGS
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleOptionSlider>
+#include <QTextBlock>
 #include <QTextDocument>
 #include <QTextEdit>
+#include <QTextLayout>
 #include <QTimer>
 #include <QToolTip>
 RESTORE_COMPILER_WARNINGS
@@ -227,6 +229,93 @@ TEST_CASE("Marks are updated now and then while the scroll range keeps changing"
 	scrollBar.resize(16, 400);
 	QApplication::processEvents();
 	CHECK(lookups == 1);
+}
+
+TEST_CASE("Marks are faded from a change of the scroll range until the layout in progress is done", "[scrollbarmarks]")
+{
+	QScrollBar scrollBar{ Qt::Vertical };
+	scrollBar.setAttribute(Qt::WA_DontShowOnScreen);
+	scrollBar.resize(16, 500);
+	scrollBar.setRange(0, 100);
+	double place = 0.5;
+	auto* const marks = new CScrollBarMarks{ scrollBar, [&place](int64_t position) { return place + static_cast<double>(position) / 1'000; }, SearchMatchStyle::scrollBarMarks };
+	scrollBar.show();
+	const QImage bare = scrollBar.grab().toImage();
+
+	const auto matches = std::make_shared<MatchList>();
+	matches->push_back(MatchRange{ 0, 1 });
+	matches->push_back(MatchRange{ 5, 1 }); // Its mark overlaps the first one
+	marks->setMarks(matches, std::nullopt);
+	waitForMarks();
+	const std::vector<int> fullRows = rowsPainted(scrollBar, SearchMatchStyle::otherFill);
+	REQUIRE(fullRows.size() > 3);
+
+	marks->setLayoutInProgress(true);
+	QApplication::processEvents();
+	CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill) == fullRows);
+
+	const auto checkFaded = [&] {
+		CHECK(rowsPainted(scrollBar, SearchMatchStyle::otherFill).empty());
+		const QImage faded = scrollBar.grab().toImage();
+		const int x = faded.width() / 2;
+		const QRgb color = faded.pixel(x, fullRows.front());
+		CHECK(color != bare.pixel(x, fullRows.front()));
+		for (const int row : fullRows)
+			CHECK(faded.pixel(x, row) == color); // Also where the marks overlap
+	};
+	scrollBar.setRange(0, 101);
+	checkFaded();
+	waitForMarks(); // An update in the meantime
+	checkFaded();
+
+	// The last update comes at once, even right after another one
+	scrollBar.setRange(0, 102);
+	QApplication::processEvents();
+	place = 0.7;
+	scrollBar.setRange(0, 103);
+	marks->setLayoutInProgress(false);
+	QApplication::processEvents();
+	const std::vector<int> finalRows = rowsPainted(scrollBar, SearchMatchStyle::otherFill);
+	REQUIRE(finalRows.size() == fullRows.size());
+	CHECK(finalRows.front() > fullRows.back());
+}
+
+TEST_CASE("Marks of a text edit are faded only while the background layout moves them", "[scrollbarmarks][texteditsearch]")
+{
+	QPlainTextEdit view;
+	view.setAttribute(Qt::WA_DontShowOnScreen);
+	view.resize(400, 400);
+	view.setPlainText((QStringLiteral("some words ").repeated(20) + QStringLiteral("needle\n")).repeated(5'000));
+	view.show();
+	CTextEditSearchInterface<QPlainTextEdit> search{ view };
+	REQUIRE(search.countMatches(QStringLiteral("needle"), {}, QDeadlineTimer{ QDeadlineTimer::Forever }, true).total == 5'000);
+	const QTextDocument& document = *view.document();
+	const auto isLaidOut = [&](int blockNumber) { return document.findBlockByNumber(blockNumber).layout()->lineCount() > 0; };
+	view.viewport()->grab(); // Its paint marks the matches
+
+	int timesMoving = 0;
+	QObject::connect(document.documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, &view, [&] {
+		++timesMoving;
+		CHECK(rowsPainted(*view.verticalScrollBar(), SearchMatchStyle::otherFill).empty());
+	});
+	const QDeadlineTimer deadline{ std::chrono::seconds{ 20 } };
+	while (!isLaidOut(4'900) && !deadline.hasExpired()) // The view itself lays out the last page, for the scroll range
+		QApplication::processEvents(QEventLoop::AllEvents, 1);
+	CHECK(timesMoving > 0);
+	waitForMarks();
+	CHECK(!rowsPainted(*view.verticalScrollBar(), SearchMatchStyle::otherFill).empty());
+
+	// Laid out again with the same line count, as after coloring it
+	const QTextBlock block = document.findBlockByNumber(2'000);
+	view.document()->markContentsDirty(block.position(), block.length());
+	REQUIRE(!isLaidOut(2'000));
+	while (!isLaidOut(2'000) && !deadline.hasExpired())
+	{
+		CHECK(!rowsPainted(*view.verticalScrollBar(), SearchMatchStyle::otherFill).empty());
+		QApplication::processEvents(QEventLoop::AllEvents, 1);
+	}
+	CHECK(isLaidOut(2'000));
+	CHECK(!rowsPainted(*view.verticalScrollBar(), SearchMatchStyle::otherFill).empty());
 }
 
 TEST_CASE("Marks take the clicks close to them and leave the others to the scroll bar", "[scrollbarmarks][interaction]")

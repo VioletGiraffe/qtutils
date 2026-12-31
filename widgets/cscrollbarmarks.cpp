@@ -7,6 +7,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
 #include <QPoint>
 #include <QScrollBar>
 #include <QStyle>
@@ -22,6 +23,8 @@ RESTORE_COMPILER_WARNINGS
 // How far a mark reaches above and below its row
 static constexpr int MarkOverhang = 1;
 static constexpr int CurrentMarkOverhang = 3;
+// Of marks that are still moving
+static constexpr qreal FadedOpacity = 0.3;
 // How far the mouse may be from a mark's row to hover or click it
 static constexpr int HitTolerance = 5;
 // Between the marks of the other ranges and the sides of the scroll bar
@@ -221,9 +224,23 @@ void CScrollBarMarks::updateHovered()
 	update();
 }
 
+void CScrollBarMarks::setLayoutInProgress(bool inProgress)
+{
+	_layoutInProgress = inProgress;
+	// Without waiting for the next update. The marks take their final places and full strength together.
+	if (!inProgress && _faded)
+		_rebuildTimer->start(0);
+}
+
 void CScrollBarMarks::onContentLayoutChanged()
 {
 	_rowsOutdated = true;
+	if (_layoutInProgress && !_faded)
+	{
+		_faded = true;
+		update();
+	}
+
 	if (_layoutSettleTime.count() > 0)
 		_rebuildTimer->start(_layoutSettleTime);
 	else if (!_rebuildTimer->isActive())
@@ -236,6 +253,7 @@ void CScrollBarMarks::onContentLayoutChanged()
 void CScrollBarMarks::rebuild()
 {
 	_sinceRebuild.start();
+	_faded = _faded && _layoutInProgress;
 	_groove = grooveOf(_scrollBar);
 	const bool anyMarks = _scrollBar.maximum() > _scrollBar.minimum() && _groove.height() > 0 && (_rangeCount > 0 || _current);
 	setVisible(anyMarks);
@@ -294,6 +312,26 @@ int CScrollBarMarks::rowOf(int64_t position) const
 void CScrollBarMarks::paintEvent(QPaintEvent* /*event*/)
 {
 	QPainter painter{ this };
+	if (!_faded)
+	{
+		paintMarks(painter);
+		return;
+	}
+
+	// Faded as one picture: close marks overlap
+	QPixmap picture{ size() * devicePixelRatioF() };
+	picture.setDevicePixelRatio(devicePixelRatioF());
+	picture.fill(Qt::transparent);
+	{
+		QPainter picturePainter{ &picture };
+		paintMarks(picturePainter);
+	}
+	painter.setOpacity(FadedOpacity);
+	painter.drawPixmap(0, 0, picture);
+}
+
+void CScrollBarMarks::paintMarks(QPainter& painter) const
+{
 	const auto fillRows = [&](int firstRow, int lastRow, int sideMargin, const QColor& color) {
 		painter.fillRect(QRect{ QPoint{ sideMargin, _groove.top() + firstRow }, QPoint{ width() - 1 - sideMargin, _groove.top() + lastRow } }, color);
 	};

@@ -13,6 +13,8 @@ DISABLE_COMPILER_WARNINGS
 #include <QTimer>
 RESTORE_COMPILER_WARNINGS
 
+#include <utility>
+
 // The longest a slice holds up the window's events, unless a single paragraph takes longer
 static constexpr std::chrono::milliseconds SliceBudget{ 5 };
 // Resizing a window changes the text's width many times in a row
@@ -21,9 +23,10 @@ static constexpr std::chrono::milliseconds SliderPollInterval{ 100 };
 // Laying out a paragraph cannot be interrupted: longer ones are left until they come into view
 static constexpr int MaxParagraphLength = 1'000'000;
 
-CBackgroundTextLayout::CBackgroundTextLayout(QPlainTextEdit& view) :
+CBackgroundTextLayout::CBackgroundTextLayout(QPlainTextEdit& view, std::function<void (bool running)> onRunningChanged) :
 	QObject{ &view },
 	_view{ view },
+	_onRunningChanged{ std::move(onRunningChanged) },
 	_timer{ new QTimer{ this } }
 {
 	_timer->setSingleShot(true);
@@ -38,26 +41,36 @@ void CBackgroundTextLayout::setEnabled(bool enabled)
 		return;
 
 	_enabled = enabled;
-	if (_enabled)
-		startOver({});
-	else
-		_timer->stop();
+	startOver({});
+}
+
+void CBackgroundTextLayout::setRunning(bool running)
+{
+	if (running == _running)
+		return;
+
+	_running = running;
+	if (_onRunningChanged)
+		_onRunningChanged(running);
 }
 
 void CBackgroundTextLayout::startOver(std::chrono::milliseconds delay)
 {
-	if (!_enabled)
+	// Changing the wrap mode calls this again. So does a change of the width, also without line wrap.
+	if (!_enabled || _view.lineWrapMode() == QPlainTextEdit::NoWrap)
+	{
+		_timer->stop();
+		setRunning(false);
 		return;
+	}
 
 	_nextBlock = 0;
 	_timer->start(delay);
+	setRunning(true);
 }
 
 void CBackgroundTextLayout::layOutSlice()
 {
-	if (_view.lineWrapMode() == QPlainTextEdit::NoWrap)
-		return;
-
 	// The growing line count would move the slider away from the mouse
 	if (_view.verticalScrollBar()->isSliderDown())
 	{
@@ -91,10 +104,14 @@ void CBackgroundTextLayout::layOutSlice()
 		}
 	}
 
-	if (layout->documentSize() == previousSize)
-		return;
+	if (layout->documentSize() != previousSize)
+	{
+		emit layout->documentSizeChanged(layout->documentSize());
+		// The view follows a growing line count by itself. A smaller font lowers the count, and a range that gets shorter than the scroll bar's value moves the view.
+		scrollBar.setValue(topBlock.firstLineNumber() + lineInTopBlock);
+	}
 
-	emit layout->documentSizeChanged(layout->documentSize());
-	// The view follows a growing line count by itself. A smaller font lowers the count, and a range that gets shorter than the scroll bar's value moves the view.
-	scrollBar.setValue(topBlock.firstLineNumber() + lineInTopBlock);
+	// Active: there is more text, or the new size has changed the text's width
+	if (!_timer->isActive())
+		setRunning(false);
 }

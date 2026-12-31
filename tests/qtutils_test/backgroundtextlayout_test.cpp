@@ -25,6 +25,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <chrono>
+#include <vector>
 
 static constexpr int paragraphCount = 2'000;
 
@@ -224,6 +225,52 @@ TEST_CASE("Background layout does nothing without line wrap", "[backgroundtextla
 
 	view.setLineWrapMode(QPlainTextEdit::WidgetWidth);
 	CHECK(waitForLayout(view));
+}
+
+TEST_CASE("Background layout reports when it starts and when it is done", "[backgroundtextlayout]")
+{
+	QPlainTextEdit view;
+	showWrappingText(view);
+	std::vector<bool> reports;
+	bool laidOutAtEnd = true;
+	CBackgroundTextLayout layout{ view, [&](bool running) {
+		reports.push_back(running);
+		laidOutAtEnd = laidOutAtEnd && (running || isAllLaidOut(view));
+	} };
+	CHECK(reports.empty());
+
+	layout.setEnabled(true);
+	REQUIRE(waitForLayout(view));
+	CHECK(reports == std::vector{ true, false });
+	CHECK(laidOutAtEnd);
+
+	reports.clear();
+	SECTION("Again at another width")
+	{
+		view.resize(300, 400);
+		REQUIRE(waitForLayout(view));
+		CHECK(reports == std::vector{ true, false });
+		CHECK(laidOutAtEnd);
+	}
+	SECTION("When disabled halfway")
+	{
+		view.resize(300, 400);
+		layout.setEnabled(false);
+		CHECK(reports == std::vector{ true, false });
+	}
+	SECTION("When line wrap is turned off")
+	{
+		view.resize(300, 400);
+		view.setLineWrapMode(QPlainTextEdit::NoWrap);
+		CHECK(reports == std::vector{ true, false });
+	}
+	SECTION("But not without line wrap")
+	{
+		view.setLineWrapMode(QPlainTextEdit::NoWrap);
+		view.resize(300, 300);
+		CHECK(!waitForLayout(view, std::chrono::milliseconds{ 500 }));
+		CHECK(reports.empty());
+	}
 }
 
 TEST_CASE("Text with marked matches is laid out in the background", "[backgroundtextlayout][texteditsearch]")

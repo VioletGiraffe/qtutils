@@ -346,7 +346,12 @@ CTextEditSearchInterface<TextEdit>::CTextEditSearchInterface(TextEdit& textEdit)
 {
 	_scrollBarMarks->setInteraction(matchMarkInteraction(*this));
 	if constexpr (std::is_same_v<TextEdit, QPlainTextEdit>)
-		_backgroundLayout = new CBackgroundTextLayout{ textEdit };
+	{
+		_backgroundLayout = new CBackgroundTextLayout{ textEdit, [marks = _scrollBarMarks](bool running) {
+			if (marks)
+				marks->setLayoutInProgress(running);
+		} };
+	}
 
 	// Edits only: a format change leaves the matches where they are
 	QObject::connect(textEdit.document(), &QTextDocument::contentsChange, _paintObserver.get(), [this](int /*position*/, int charsRemoved, int charsAdded) {
