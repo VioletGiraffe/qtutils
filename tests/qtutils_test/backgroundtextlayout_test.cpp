@@ -237,10 +237,16 @@ TEST_CASE("Background layout reports when it starts and when it is done", "[back
 		reports.push_back(running);
 		laidOutAtEnd = laidOutAtEnd && (running || isAllLaidOut(view));
 	} };
+	// Not waitForLayout(): the view lays out its last page itself, so all of the text can be laid out shortly before the report
+	const auto waitUntilDone = [&reports] {
+		const QDeadlineTimer deadline{ std::chrono::seconds{ 20 } };
+		while ((reports.empty() || reports.back()) && !deadline.hasExpired())
+			QApplication::processEvents(QEventLoop::AllEvents, 20);
+	};
 	CHECK(reports.empty());
 
 	layout.setEnabled(true);
-	REQUIRE(waitForLayout(view));
+	waitUntilDone();
 	CHECK(reports == std::vector{ true, false });
 	CHECK(laidOutAtEnd);
 
@@ -248,7 +254,7 @@ TEST_CASE("Background layout reports when it starts and when it is done", "[back
 	SECTION("Again at another width")
 	{
 		view.resize(300, 400);
-		REQUIRE(waitForLayout(view));
+		waitUntilDone();
 		CHECK(reports == std::vector{ true, false });
 		CHECK(laidOutAtEnd);
 	}
