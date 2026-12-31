@@ -43,6 +43,7 @@ SOURCES += \
 	displayformatting_test.cpp \
 	exactsizeiconengine_test.cpp \
 	filemanager_test.cpp \
+	findbar_test.cpp \
 	findmatchespopup_test.cpp \
 	historylist_test.cpp \
 	imagescaling_test.cpp \

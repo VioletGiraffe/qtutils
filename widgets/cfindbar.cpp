@@ -172,6 +172,19 @@ void CFindBar::activate()
 	show();
 	_patternBox->setFocus(Qt::ShortcutFocusReason);
 	_patternBox->lineEdit()->selectAll();
+
+	showMatchesInPlace();
+}
+
+void CFindBar::showMatchesInPlace()
+{
+	if (!_searchInterface || _patternBox->currentText().isEmpty())
+		return;
+
+	_statusLabel->clear();
+	setPatternErrorTint(false);
+	if (!showInvalidPatternError())
+		updateMatchCount();
 }
 
 void CFindBar::clearStatus()
@@ -261,36 +274,51 @@ void CFindBar::findMatch(bool backward)
 
 	clearMatchCount();
 
-	const bool isRegex = _regexBox->isChecked();
-	const QRegularExpression regex{ isRegex ? pattern : QString{} };
-	if (isRegex && !regex.isValid())
-	{
-		_statusLabel->setText(tr("Invalid pattern: %1").arg(regex.errorString()));
-		setPatternErrorTint(true);
+	if (showInvalidPatternError())
 		return;
-	}
 
 	QTextDocument::FindFlags flags = optionFlags();
 	flags.setFlag(QTextDocument::FindBackward, backward);
 	FindResult result = FindResult::NotFound;
 	if (_searchInterface)
-		result = isRegex ? _searchInterface->find(regex, flags) : _searchInterface->find(pattern, flags);
-	setPatternErrorTint(result == FindResult::NotFound);
+		result = _regexBox->isChecked() ? _searchInterface->find(QRegularExpression{ pattern }, flags) : _searchInterface->find(pattern, flags);
 
 	switch (result)
 	{
 	case FindResult::NotFound:
-		_statusLabel->setText(tr("Not found"));
+		showNotFound();
 		return;
 	case FindResult::FoundAfterWrapAround:
 		showWrapAroundNotice(backward);
 		[[fallthrough]];
 	case FindResult::Found:
 		_statusLabel->clear();
+		setPatternErrorTint(false);
 		break;
 	}
 
 	updateMatchCount();
+}
+
+bool CFindBar::showInvalidPatternError()
+{
+	if (!_regexBox->isChecked())
+		return false;
+
+	const QRegularExpression regex{ _patternBox->currentText() };
+	if (regex.isValid())
+		return false;
+
+	_statusLabel->setText(tr("Invalid pattern: %1").arg(regex.errorString()));
+	setPatternErrorTint(true);
+	return true;
+}
+
+void CFindBar::showNotFound()
+{
+	clearMatchCount();
+	_statusLabel->setText(tr("Not found"));
+	setPatternErrorTint(true);
 }
 
 CFadingNotice* CFindBar::notice()
@@ -443,7 +471,11 @@ void CFindBar::continueMatchCount(QDeadlineTimer deadline)
 	showMatchCount(count);
 
 	if (count.complete())
+	{
 		stopMatchCount();
+		if (count.total == 0)
+			showNotFound();
+	}
 	else if (!_countTimer->isActive())
 	{
 		_countElapsed.start();

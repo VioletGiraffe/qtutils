@@ -33,13 +33,14 @@ class QToolButton;
 // Find bar: a pattern field with history, previous and next, case, whole-word, regex and highlight-all toggles, a status label, a close button.
 //   Searches through the SearchInterface set with setSearchInterface(); searchinterfaces.h implements it for QTextEdit, QPlainTextEdit and CLightningFastViewerWidget.
 //   A wrap-around shows a fading notice over the larger part of the parent above or below the bar, where a top or bottom bar's content is.
+//   Find also shows the matches of a pattern already in the field: highlighted and counted, with the content left where it is.
 //   After a successful search, countMatches() counts every match in short steps on a timer, numbering the found one; a long count shows its progress in the notice.
 //   Once the count is complete, the list button opens the counted matches, numbered as the count numbers them; see CFindMatchesPopup.
 //   While the list is open, the bar takes up its place in the host's layout, so the content shrinks to what the list leaves uncovered.
 //   In a host too short for that, the list covers some of the content.
 //   The host must add findActions() to a visible widget of its window, e.g. a menu: shortcuts on the hidden bar never fire.
 //   Hidden until any of its actions; only Find moves the focus into it. Enter searches forward, Shift+Enter backward.
-//   While visible, the bar takes Esc from its window's shortcuts: Esc stops a count in progress, which the next search resumes, and otherwise hides the bar.
+//   While visible, the bar takes Esc from its window's shortcuts: Esc stops a count in progress, which Find or the next search resumes, and otherwise hides the bar.
 //   A widget that handles Esc itself still gets it first.
 //   Hiding on Esc or the close button moves focus from the bar back to the widget focused before activate().
 //   Derives QFrame: a stylesheet background does not paint on a plain QWidget subclass.
@@ -92,7 +93,7 @@ public:
 	// Find, Find Next and Find Previous
 	[[nodiscard]] QList<QAction*> findActions() const;
 
-	// Shows the bar and focuses the pattern field, its text selected
+	// Shows the bar and focuses the pattern field, its text selected. Shows the matches of that text, if any, without moving to one.
 	void activate();
 
 	// Clears the match count, the marks of the matches, the search message and the pattern's error tint; the host calls this when the searched content changes
@@ -106,6 +107,8 @@ protected:
 private:
 	void deactivate();
 
+	// Counts the matches of the pattern in the bar, highlighting them if Highlight all is on
+	void showMatchesInPlace();
 	// Shows the bar; activates it instead of searching while the pattern is empty
 	void findMatch(bool backward);
 	// Counts on the matches of the pattern and options in the bar, highlighting them if Highlight all is on; the timer counts on while there are more
@@ -120,6 +123,9 @@ private:
 	[[nodiscard]] QTextDocument::FindFlags optionFlags() const;
 	void clearMatchCount();
 	void showMatchCount(const MatchCount& count);
+	void showNotFound();
+	// Returns false and shows nothing if the pattern is valid
+	bool showInvalidPatternError();
 	// Tints the pattern field red while its pattern is invalid or matches nothing
 	void setPatternErrorTint(bool on);
 	// The larger part of the parent above or below the bar, where a top or bottom bar's content is; in the parent's coordinates
