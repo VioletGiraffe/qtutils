@@ -39,8 +39,7 @@ namespace SearchMatchStyle
 		painter.drawRect(match);
 	}
 
-	// The scroll position's distance above an out-of-view match that is scrolled to, for a view 'viewHeight' high.
-	// Above the middle: a match list opened from a bar below the view covers its lower half.
+	// The scroll position's distance above an out-of-view match that is scrolled to, for a view 'viewHeight' high
 	[[nodiscard]] constexpr int contextAbove(int viewHeight)
 	{
 		return viewHeight / 3;

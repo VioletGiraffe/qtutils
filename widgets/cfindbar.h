@@ -23,6 +23,7 @@ class CHistoryComboBox;
 class QAction;
 class QCheckBox;
 class QLabel;
+class QMargins;
 class QRegularExpression;
 class QShowEvent;
 class QTimer;
@@ -33,6 +34,8 @@ class QToolButton;
 //   A wrap-around shows a fading notice over the larger part of the parent above or below the bar, where a top or bottom bar's content is.
 //   After a successful search, countMatches() counts every match in short steps on a timer, numbering the found one; a long count shows its progress in the notice.
 //   Once the count is complete, the list button opens the counted matches, numbered as the count numbers them; see CFindMatchesPopup.
+//   While the list is open, the bar takes up its place in the host's layout, so the content shrinks to what the list leaves uncovered.
+//   In a host too short for that, the list covers some of the content.
 //   The host must add findActions() to a visible widget of its window, e.g. a menu: shortcuts on the hidden bar never fire.
 //   Hidden until any of its actions; only Find moves the focus into it. Enter searches forward, Shift+Enter backward.
 //   While visible, the bar takes Esc from its window's shortcuts: Esc stops a count in progress, which the next search resumes, and otherwise hides the bar.
@@ -118,6 +121,8 @@ private:
 	void showWrapAroundNotice(bool backward);
 	void showCountProgress(const MatchCount& count);
 	void toggleMatchList();
+	// Grows the bar by 'space' on its sides, to be covered by the list instead of the content; empty to restore it
+	void reserveListSpace(const QMargins& space);
 
 private:
 	std::unique_ptr<SearchInterface> _searchInterface;

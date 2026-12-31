@@ -10,6 +10,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QMargins>
+#include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QScrollBar>
@@ -206,8 +207,12 @@ CFindMatchesPopup::CFindMatchesPopup(std::shared_ptr<const MatchList> matches, i
 
 void CFindMatchesPopup::popUp(const QRect& globalArea, Qt::Edge anchorEdge)
 {
+	const int rowHeight = _list->sizeHintForRow(0);
+	// The default minimum is taller than a few rows: show() would enlarge the popup to it, past the anchor edge
+	_list->setMinimumHeight(rowHeight + 2 * _list->frameWidth());
+
 	const QMargins margins = layout()->contentsMargins();
-	const int64_t fittedHeight = int64_t{ _list->sizeHintForRow(0) } * _list->model()->rowCount() + 2 * _list->frameWidth() + 2 * frameWidth() + margins.top() + margins.bottom();
+	const int64_t fittedHeight = int64_t{ rowHeight } * _list->model()->rowCount() + 2 * _list->frameWidth() + 2 * frameWidth() + margins.top() + margins.bottom();
 	QRect popupRect = globalArea;
 	if (fittedHeight < popupRect.height())
 	{
@@ -239,6 +244,14 @@ bool CFindMatchesPopup::eventFilter(QObject* watched, QEvent* event)
 	default:
 		return QFrame::eventFilter(watched, event);
 	}
+}
+
+void CFindMatchesPopup::mousePressEvent(QMouseEvent* event)
+{
+	// Qt would send a press that closes the popup on to the widget under it, whose content the host may have moved on closing.
+	// Set for every press: Qt clears the attribute before each.
+	setAttribute(Qt::WA_NoMouseReplay);
+	QFrame::mousePressEvent(event);
 }
 
 QRect UniformRowListView::visualRect(const QModelIndex& index) const

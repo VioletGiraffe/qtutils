@@ -13,7 +13,7 @@ class QAbstractItemView;
 
 // A find bar's matches in a popup list, numbered from 1; a row shows the match's location and an excerpt with the match in bold.
 //   A row's match is selected in the host when the row becomes current or is clicked; the list stays open for browsing.
-//   Enter and double-click also close the list; Esc and a click outside it close it. Typing a number jumps to that row.
+//   Enter and double-click also close the list; Esc closes it. A click outside it does nothing but close it. Typing a number jumps to that row.
 //   Deletes itself once closed.
 class CFindMatchesPopup final : public QFrame
 {
@@ -29,6 +29,7 @@ public:
 
 protected:
 	bool eventFilter(QObject* watched, QEvent* event) override;
+	void mousePressEvent(QMouseEvent* event) override;
 
 private:
 	QAbstractItemView* _list = nullptr;

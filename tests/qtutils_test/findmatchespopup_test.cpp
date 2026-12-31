@@ -1,4 +1,6 @@
+#include "widgets/cfindbar.h"
 #include "widgets/cfindmatchespopup.h"
+#include "widgets/searchinterfaces.h"
 #include "qtcore_helpers/catch_qt.hpp"
 
 
@@ -8,16 +10,26 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QAbstractItemView>
+#include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QList>
 #include <QMouseEvent>
-#include <QPointF>
+#include <QPlainTextEdit>
+#include <QPoint>
 #include <QPointer>
+#include <QPointF>
 #include <QRect>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QString>
+#include <QTextCursor>
+#include <QToolButton>
+#include <QVBoxLayout>
 #include <QWidget>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -66,4 +78,159 @@ TEST_CASE("Matches popup closes on a click outside it", "[findmatchespopup]")
 	QMouseEvent press{ QEvent::MouseButtonPress, outside, popup->mapToGlobal(outside), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier };
 	QApplication::sendEvent(popup.data(), &press);
 	CHECK(!popup->isVisible());
+	CHECK(popup->testAttribute(Qt::WA_NoMouseReplay)); // The click does nothing else
+}
+
+TEST_CASE("Matches popup is as tall as its rows and stays against its edge", "[findmatchespopup]")
+{
+	const Qt::Edge edge = GENERATE(Qt::TopEdge, Qt::BottomEdge);
+	const QRect area{ 100, 100, 300, 300 };
+	QWidget host;
+	int previousHeight = 0;
+	for (const int matchCount : { 1, 2, 3 })
+	{
+		CAPTURE(matchCount);
+		auto matches = std::make_shared<MatchList>();
+		for (int i = 0; i < matchCount; ++i)
+			matches->push_back({ i, 1 });
+		auto* const popup = new CFindMatchesPopup{ matches, -1, describeMatch, [](int64_t /*index*/, MatchRange /*match*/) {}, &host };
+		popup->popUp(area, edge);
+
+		CHECK(area.contains(popup->geometry()));
+		CHECK((edge == Qt::TopEdge ? popup->geometry().top() == area.top() : popup->geometry().bottom() == area.bottom()));
+		CHECK(popup->findChild<QAbstractItemView*>()->verticalScrollBar()->maximum() == 0); // All rows are in view
+		CHECK(popup->height() > previousHeight);
+		previousHeight = popup->height();
+		popup->close();
+	}
+}
+
+namespace {
+
+// A text of lines "needle" with a find bar, which found the last one and counted them all
+struct FindBarHost
+{
+	FindBarHost(bool barBelow, int lineCount)
+	{
+		host.setAttribute(Qt::WA_DontShowOnScreen);
+		auto* const layout = new QVBoxLayout{ &host };
+		if (barBelow)
+		{
+			layout->addWidget(view, 1);
+			layout->addWidget(bar);
+		}
+		else
+		{
+			layout->addWidget(bar);
+			layout->addWidget(view, 1);
+		}
+		host.resize(900, 500);
+		view->setPlainText(QStringLiteral("needle\n").repeated(lineCount));
+		bar->setSearchInterface(std::make_unique<CTextEditSearchInterface<QPlainTextEdit>>(*view));
+		host.show();
+
+		bar->findChild<QComboBox*>()->setEditText(QStringLiteral("needle"));
+		view->moveCursor(QTextCursor::End);
+		bar->findActions().at(2)->trigger(); // Find Previous
+		QApplication::processEvents(); // The count goes on from a timer
+		REQUIRE(view->textCursor().selectionStart() == (lineCount - 1) * 7);
+		REQUIRE(listButton()->isEnabled());
+	}
+
+	[[nodiscard]] QToolButton* listButton() const
+	{
+		const QList<QToolButton*> buttons = bar->findChildren<QToolButton*>();
+		const auto button = std::ranges::find_if(buttons, [](const QToolButton* candidate) { return candidate->text().contains(u'≡'); });
+		REQUIRE(button != buttons.end());
+		return *button;
+	}
+
+	[[nodiscard]] QWidget* openList() const
+	{
+		listButton()->click();
+		QWidget* const popup = QApplication::activePopupWidget();
+		REQUIRE(popup);
+		return popup;
+	}
+
+	QWidget host;
+	QPlainTextEdit* const view = new QPlainTextEdit;
+	CFindBar* const bar = new CFindBar{ {}, {} };
+};
+
+} // namespace
+
+TEST_CASE("Open match list covers no match selected in it", "[findmatchespopup][findbar]")
+{
+	const bool barBelow = GENERATE(true, false);
+	const int lineCount = GENERATE(1, 12, 200); // A list of one row; all in view without the list; more than fit
+
+	const FindBarHost window{ barBelow, lineCount };
+	const QPlainTextEdit& view = *window.view;
+	const QRect viewBefore = view.geometry();
+	const QRect hostBefore = window.host.geometry();
+	const QPoint buttonBefore = window.listButton()->mapToGlobal(QPoint{});
+
+	QWidget* const popup = window.openList();
+	CHECK(window.host.geometry() == hostBefore);
+	CHECK(window.listButton()->mapToGlobal(QPoint{}) == buttonBefore);
+
+	// The view ends where the list begins
+	const QRect viewOnScreen{ view.mapToGlobal(QPoint{}), view.size() };
+	CHECK(!popup->geometry().intersects(viewOnScreen));
+	CHECK(viewBefore.height() - view.height() == popup->height());
+
+	const auto currentMatchInView = [&view] { return view.viewport()->rect().contains(view.cursorRect()); };
+	CHECK(currentMatchInView());
+
+	auto* const list = popup->findChild<QAbstractItemView*>();
+	REQUIRE(list);
+	for (const int row : { 0, lineCount / 2, lineCount - 1 })
+	{
+		CAPTURE(barBelow, lineCount, row);
+		list->setCurrentIndex(list->model()->index(row, 0));
+		CHECK(view.textCursor().selectionStart() == row * 7);
+		CHECK(currentMatchInView());
+	}
+
+	popup->close();
+	CHECK(view.geometry() == viewBefore);
+	CHECK(window.host.geometry() == hostBefore);
+}
+
+TEST_CASE("Opening the match list keeps a selection made since the search", "[findmatchespopup][findbar]")
+{
+	const FindBarHost window{ true, 200 };
+	QTextCursor selection = window.view->textCursor();
+	SECTION("Elsewhere")
+	{
+		selection.setPosition(100 * 7 + 1);
+		selection.setPosition(100 * 7 + 4, QTextCursor::KeepAnchor);
+	}
+	SECTION("Extended from the current match")
+	{
+		selection.setPosition(199 * 7);
+		selection.setPosition(199 * 7 + 7, QTextCursor::KeepAnchor);
+	}
+	window.view->setTextCursor(selection);
+
+	QWidget* const popup = window.openList();
+	CHECK(window.view->textCursor().anchor() == selection.anchor());
+	CHECK(window.view->textCursor().position() == selection.position());
+	CHECK(popup->findChild<QAbstractItemView*>()->currentIndex().row() == 199); // Of the match found last
+	popup->close();
+}
+
+TEST_CASE("Opening the match list does not enlarge a short window", "[findmatchespopup][findbar]")
+{
+	FindBarHost window{ GENERATE(true, false), 200 };
+	window.host.resize(window.host.width(), window.host.minimumSizeHint().height() + 10);
+	const QRect hostBefore = window.host.geometry();
+	const QRect viewBefore = window.view->geometry();
+
+	QWidget* const popup = window.openList();
+	CHECK(window.host.geometry() == hostBefore);
+	popup->close();
+	CHECK(window.host.geometry() == hostBefore);
+	CHECK(window.view->geometry() == viewBefore);
 }

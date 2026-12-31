@@ -16,6 +16,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QLayout>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMargins>
 #include <QPalette>
 #include <QRegularExpression>
 #include <QSettings>
@@ -24,9 +25,11 @@ DISABLE_COMPILER_WARNINGS
 #include <QToolButton>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
+static constexpr QMargins barMargins{ 8, 4, 8, 4 };
 static constexpr std::chrono::milliseconds countStepBudget{ 150 }; // The longest a count holds up the window's events
 static constexpr std::chrono::milliseconds countProgressDelay{ 500 }; // A shorter count finishes without showing its progress
 
@@ -45,7 +48,7 @@ CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 	_findPreviousAction = createAction(tr("Find Previous"), keys.findPrevious, [this] { findMatch(true); });
 
 	auto* layout = new QHBoxLayout(this);
-	layout->setContentsMargins(8, 4, 8, 4);
+	layout->setContentsMargins(barMargins);
 	layout->setSpacing(2);
 
 	// The pattern field has a fixed width and the spare width goes before the close button: status text changes never move the find buttons
@@ -173,6 +176,13 @@ void CFindBar::clearStatus()
 bool CFindBar::eventFilter(QObject* watched, QEvent* event)
 {
 	const QEvent::Type type = event->type();
+	if (watched == _matchesPopup)
+	{
+		if (type == QEvent::Hide)
+			reserveListSpace({});
+		return QFrame::eventFilter(watched, event);
+	}
+
 	if ((type != QEvent::ShortcutOverride && type != QEvent::KeyPress) || static_cast<QKeyEvent*>(event)->key() != Qt::Key_Escape || !isVisible())
 		return QFrame::eventFilter(watched, event);
 
@@ -324,7 +334,6 @@ static constexpr int64_t matchExcerptContextLength = 60;
 
 void CFindBar::toggleMatchList()
 {
-	// A popup that exists, shown or closed and awaiting deletion, is closed and none opens: the press that closes it may be replayed to the button
 	if (_matchesPopup)
 	{
 		_matchesPopup->close();
@@ -358,6 +367,26 @@ void CFindBar::toggleMatchList()
 		this
 	};
 	_matchesPopup->popUp(popupArea, contentAbove ? Qt::BottomEdge : Qt::TopEdge);
+
+	_matchesPopup->installEventFilter(this); // Its Hide releases the space
+	// No more than fits: a larger minimum size would enlarge the host's window, which stays that way
+	const QLayout* const hostLayout = parentWidget()->layout();
+	const int spareHeight = hostLayout ? std::max(parentWidget()->height() - hostLayout->totalMinimumSize().height(), 0) : 0;
+	const int listSpace = std::min(_matchesPopup->height(), spareHeight);
+	reserveListSpace(contentAbove ? QMargins{ 0, listSpace, 0, 0 } : QMargins{ 0, 0, 0, listSpace });
+
+	// The current match may have been in the space the list took. The complete count numbers it only while the cursor has not left it.
+	if (_matchCount.number > 0 && countMatchesUntil(QDeadlineTimer{}).number == _matchCount.number)
+		_searchInterface->selectMatch((*_searchInterface->countedMatches())[static_cast<size_t>(_matchCount.number - 1)]);
+}
+
+void CFindBar::reserveListSpace(const QMargins& space)
+{
+	layout()->setContentsMargins(barMargins + space);
+	// At once: the match is scrolled into the content's new size
+	layout()->activate();
+	if (QLayout* const hostLayout = parentWidget()->layout())
+		hostLayout->activate();
 }
 
 void CFindBar::clearMatchCount()

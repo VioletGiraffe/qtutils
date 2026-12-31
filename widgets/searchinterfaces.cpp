@@ -512,7 +512,11 @@ template <class TextEdit>
 MatchCount CTextEditSearchInterface<TextEdit>::matchCountOf(const MatchCounting& counting) const
 {
 	const QTextCursor selection = _textEdit.textCursor();
-	return counting.count(_textEdit.document()->characterCount(), selection.hasSelection() ? std::optional<int64_t>{ selection.selectionStart() } : std::nullopt);
+	MatchCount count = counting.count(_textEdit.document()->characterCount(), selection.hasSelection() ? std::optional<int64_t>{ selection.selectionStart() } : std::nullopt);
+	// A selection that only starts where a match does is not that match
+	if (count.number > 0 && (*counting.matches)[static_cast<size_t>(count.number - 1)].length != selection.selectionEnd() - selection.selectionStart())
+		count.number = 0;
+	return count;
 }
 
 template <class TextEdit>
