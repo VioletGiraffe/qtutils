@@ -22,7 +22,8 @@ Known traps of `QFontMetrics`, of case-insensitive search and of `QTextDocument`
 
 - Ignoring case, `QStringMatcher` never finds a pattern with characters outside the BMP, such as emoji (Qt 6.12.1).
   `QString::indexOf()` doesn't either once the text is over 500 characters and the pattern over 5 UTF-16 units. `lastIndexOf()` does.
-- Remedy: `CTextMatcher` (`text/ctextmatcher.h`) finds them.
+- `QTextDocument::find()` uses `indexOf()` on each block, so it misses them in long lines.
+- Remedy: `CTextMatcher` (`text/ctextmatcher.h`) finds them in a text. An escaped, case-insensitive `QRegularExpression` works everywhere.
 
 ## Markdown export: `QTextDocument::toMarkdown()`
 

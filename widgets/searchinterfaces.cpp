@@ -166,6 +166,20 @@ private:
 	QPointF _layoutOrigin; // Of the match's block, in the viewport's coordinates
 };
 
+// The regex to search for instead of a literal that QTextDocument::find() and QString::indexOf() can miss:
+// ignoring case, they don't find characters outside the BMP, such as emoji, in a long line (Qt 6.12)
+static std::optional<QRegularExpression> regexForMissedLiteral(const QString& literal, QTextDocument::FindFlags flags)
+{
+	if (flags.testFlag(QTextDocument::FindCaseSensitively) || std::ranges::none_of(literal, [](QChar ch) { return ch.isSurrogate(); }))
+		return std::nullopt;
+
+	QString pattern = QRegularExpression::escape(literal);
+	// Left to find(), a match that is not a whole word could make it go on from inside a surrogate pair, where a regex matches nothing
+	if (flags.testFlag(QTextDocument::FindWholeWords))
+		pattern = QStringLiteral("(?<![\\p{L}\\p{N}])") + pattern + QStringLiteral("(?![\\p{L}\\p{N}])");
+	return withCaseSensitivity(QRegularExpression{ pattern }, flags);
+}
+
 // The match found from the view's cursor on, else from the far end; a null cursor when there is none
 template <class TextEdit, class Expression>
 static std::pair<FindResult, QTextCursor> findWrappingAround(const TextEdit& view, const Expression& expression, QTextDocument::FindFlags flags)
@@ -390,6 +404,9 @@ CTextEditSearchInterface<TextEdit>::~CTextEditSearchInterface()
 template <class TextEdit>
 FindResult CTextEditSearchInterface<TextEdit>::find(const QString& pattern, QTextDocument::FindFlags flags)
 {
+	if (const std::optional<QRegularExpression> regex = regexForMissedLiteral(pattern, flags))
+		return findMatch(*regex, flags);
+
 	return findMatch(pattern, flags);
 }
 
@@ -415,6 +432,9 @@ FindResult CTextEditSearchInterface<TextEdit>::findMatch(const Expression& patte
 template <class TextEdit>
 MatchCount CTextEditSearchInterface<TextEdit>::countMatches(const QString& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight)
 {
+	if (const std::optional<QRegularExpression> regex = regexForMissedLiteral(pattern, flags))
+		return countMatchesOf(*regex, flags, deadline, highlight);
+
 	return countMatchesOf(pattern, flags, deadline, highlight);
 }
 

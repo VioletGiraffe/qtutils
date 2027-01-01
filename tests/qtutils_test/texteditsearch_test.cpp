@@ -146,6 +146,36 @@ TEST_CASE("Find steps through the counted matches of a text edit", "[texteditsea
 	CHECK(findAndNumber(QTextDocument::FindBackward) == std::pair{ FindResult::Found, int64_t{ 1 } });
 }
 
+TEST_CASE("An emoji is found in a long line of a text edit when case is ignored", "[texteditsearch][find][count]")
+{
+	QPlainTextEdit view;
+	view.setPlainText(QString{ 1000, u'x' } + QStringLiteral("Hello. 😀 hello. 😀 helloX 😀"));
+	const QString pattern = QStringLiteral("hello. 😀");
+
+	CTextEditSearchInterface<QPlainTextEdit> search{ view };
+	CHECK(search.find(pattern, {}) == FindResult::Found);
+	CHECK(view.textCursor().selectionStart() == 1000);
+	const MatchCount count = search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, false);
+	CHECK(count.total == 2);
+	CHECK(count.number == 1);
+	CHECK(search.find(pattern, {}) == FindResult::Found);
+	CHECK(view.textCursor().selectionStart() == 1010);
+	CHECK(search.find(pattern, QTextDocument::FindBackward) == FindResult::Found);
+	CHECK(view.textCursor().selectionStart() == 1000);
+}
+
+TEST_CASE("Whole words with an emoji are found past a part of a word that an emoji follows", "[texteditsearch][find][count]")
+{
+	QPlainTextEdit view;
+	view.setPlainText(QString{ 1000, u'x' } + QStringLiteral("hello. 😀😀 hello. 😀"));
+	const QString pattern = QStringLiteral("hello. 😀");
+
+	CTextEditSearchInterface<QPlainTextEdit> search{ view };
+	CHECK(search.find(pattern, QTextDocument::FindWholeWords) == FindResult::Found);
+	CHECK(view.textCursor().selectionStart() == 1012);
+	CHECK(search.countMatches(pattern, QTextDocument::FindWholeWords, QDeadlineTimer{ QDeadlineTimer::Forever }, false).total == 1);
+}
+
 // "line 0" to "line 199", with "needle" at the end of the lines given
 static QString linesWithNeedleAt(const std::vector<int>& needleLines)
 {
