@@ -88,7 +88,7 @@ Reusable Qt Core/Gui/Widgets facilities for application plumbing, dialogs, diagn
 
 [`docs/qt-icon-quirks.md`](docs/qt-icon-quirks.md) lists known `QIcon` and `QPixmap` traps with their remedies,
 [`docs/qt-image-quirks.md`](docs/qt-image-quirks.md) those of `QImage` and `QImageReader`, and [`docs/qt-text-quirks.md`](docs/qt-text-quirks.md)
-those of `QFontMetrics` and of `QTextDocument`'s HTML and Markdown conversions, and [`docs/qt-io-quirks.md`](docs/qt-io-quirks.md)
+those of `QFontMetrics`, of case-insensitive search and of `QTextDocument`'s HTML and Markdown conversions, and [`docs/qt-io-quirks.md`](docs/qt-io-quirks.md)
 those of `QFile`, `QFileInfo` and `QIODevice`, and [`docs/qt-widget-quirks.md`](docs/qt-widget-quirks.md) those of `QSplitter`.
 
 ### Qt/std interoperation and small helpers
@@ -107,6 +107,10 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 | `qtcore_helpers/rowselection.hpp` | Reads and replaces an item view's selection of whole rows in near-linear time, with one `selectionChanged` signal, where `QItemSelectionModel` takes time quadratic in the number of selected ranges. |
 | `qtcore_helpers/xdgkeyfile.hpp` | Reads the key files of freedesktop.org's Desktop Entry Specification (desktop entries, `mimeapps.list`, thumbnailer entries) into groups of raw values; unescapes string, list and localized values. |
 | `std_helpers/qt_container_helpers.hpp` | Copying/moving conversion from Qt containers to `std::vector`, typed conversion, and conversion from simple standard containers to Qt containers. |
+| `text/cbytesource.h` | `CByteSource`: interface to content read a part at a time, such as a file too large to load. |
+| `text/ctextblockdecoder.h` | Decodes any part of a UTF-8, UTF-16, UTF-32 or 8-bit text on its own, finds the character boundaries around a position, and maps characters back to their bytes. |
+| `text/ctextblocksearch.h` | Searches a `CByteSource` with a `CTextMatcher` a range at a time, so that memory use doesn't depend on the content's size. |
+| `text/ctextmatcher.h` | Finds the matches of a literal or a regex in a text, forward or backward, with the case and whole-word options of `QTextDocument::FindFlags`. |
 | `text/markdownimport.h` | Markdown into a `QTextDocument` without losing the text after an unclosed HTML tag, which Qt's import drops |
 | `text/markdownwriter.h` | HTML to GitHub-flavored Markdown through `QTextDocument`, without line wrapping and with minimal escaping, for a supported subset of content; the result is checked by parsing it back. The rest goes to `QTextDocument::toMarkdown()`. |
 | `windows/windowsutils.h` | Windows-only conversion of a `QString` path to a normalized null-terminated wide-character array, adding the extended-length prefix to drive-absolute paths. |

@@ -1,6 +1,7 @@
 #include "clightningfastviewer.h"
 #include "searchmatchstyle.h"
 #include "assert/advanced_assert.h"
+#include "text/ctextmatcher.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
@@ -26,7 +27,6 @@ RESTORE_COMPILER_WARNINGS
 #include <limits>
 #include <memory>
 #include <tuple>
-#include <type_traits>
 
 using GlyphSubstitution::isPrintableAscii;
 
@@ -1475,11 +1475,6 @@ static QByteArray foldedBytes(const QByteArray& bytes)
 	return folded;
 }
 
-static bool isWordCharAt(const QString& haystack, qsizetype at)
-{
-	return haystack[at].isLetterOrNumber();
-}
-
 // Bytes are classified as ASCII: a hex view carries no encoding, so counting 0xC0 to 0xFF as letters would be a guess
 static bool isWordCharAt(const QByteArray& haystack, qsizetype at)
 {
@@ -1488,66 +1483,46 @@ static bool isWordCharAt(const QByteArray& haystack, qsizetype at)
 }
 
 // True when nothing word-like abuts the match on either side
-template <typename Haystack>
-static bool isWholeWordMatch(const Haystack& haystack, qsizetype pos, qsizetype len)
+static bool isWholeWordMatch(const QByteArray& haystack, qsizetype pos, qsizetype len)
 {
 	return (pos == 0 || !isWordCharAt(haystack, pos - 1))
 		&& (pos + len >= haystack.size() || !isWordCharAt(haystack, pos + len));
 }
 
+// The two below match only the exact bytes: QByteArray has no case-insensitive search, so a caller wanting one folds both sides first
+
 // First match lying entirely in [from, end)
-static qsizetype indexOfWithin(const QString& haystack, const QString& needle, qsizetype from, qsizetype end, Qt::CaseSensitivity cs)
+static qsizetype indexOfWithin(const QByteArray& haystack, const QByteArray& needle, qsizetype from, qsizetype end)
 {
-	return QStringView{ haystack }.first(end).indexOf(needle, from, cs);
-}
-
-// Last match starting in [begin, from]. Requires from >= begin: a negative offset would search from the end.
-static qsizetype lastIndexOfWithin(const QString& haystack, const QString& needle, qsizetype begin, qsizetype from, Qt::CaseSensitivity cs)
-{
-	const qsizetype matchPos = QStringView{ haystack }.sliced(begin).lastIndexOf(needle, from - begin, cs);
-	return matchPos < 0 ? -1 : begin + matchPos;
-}
-
-// The byte overloads match only the exact bytes: QByteArray has no case-insensitive search, so a caller wanting one folds both sides first
-static qsizetype indexOfWithin(const QByteArray& haystack, const QByteArray& needle, qsizetype from, qsizetype end, Qt::CaseSensitivity cs)
-{
-	assert_r(cs == Qt::CaseSensitive);
 	return QByteArrayView{ haystack }.first(end).indexOf(needle, from);
 }
 
-static qsizetype lastIndexOfWithin(const QByteArray& haystack, const QByteArray& needle, qsizetype begin, qsizetype from, Qt::CaseSensitivity cs)
+// Last match starting in [begin, from]. Requires from >= begin: a negative offset would search from the end.
+static qsizetype lastIndexOfWithin(const QByteArray& haystack, const QByteArray& needle, qsizetype begin, qsizetype from)
 {
-	assert_r(cs == Qt::CaseSensitive);
 	const qsizetype matchPos = QByteArrayView{ haystack }.sliced(begin).lastIndexOf(needle, from - begin);
 	return matchPos < 0 ? -1 : begin + matchPos;
 }
 
-// The matches find() stops at and countMatches() counts
-// An empty match has nothing to show and nothing to step over: a regex allowing one would return the same position forever
-template <typename Haystack>
-static auto matchAcceptor(const Haystack& haystack, bool wholeWords)
-{
-	return [&haystack, wholeWords](qsizetype pos, qsizetype len) { return len > 0 && (!wholeWords || isWholeWordMatch(haystack, pos, len)); };
-}
+// The literal counts search this much between two checks of the deadline
+static constexpr qsizetype countChunkSize = 1 << 20;
 
-// Counts on from 'from' as a forward find() steps: past each accepted match, one position past each rejected one.
+// Counts on from 'from' as a forward find() steps: past each counted match, one position past each one that is not a whole word.
 // Searches in chunks, checking the deadline between them. Returns the offset counting stopped at: haystack.size() when done.
-template <typename Haystack, typename Needle, typename Accept, typename OnMatch>
-static qsizetype countLiteralMatches(const Haystack& haystack, const Needle& needle, qsizetype from, Qt::CaseSensitivity cs, Accept accept, OnMatch onMatch, QDeadlineTimer deadline)
+template <typename OnMatch>
+static qsizetype countByteMatches(const QByteArray& haystack, const QByteArray& needle, qsizetype from, bool wholeWords, OnMatch onMatch, QDeadlineTimer deadline)
 {
-	constexpr qsizetype chunkSize = 1 << 20;
-
 	while (from < haystack.size())
 	{
-		const qsizetype chunkEnd = std::min(haystack.size(), from + chunkSize);
+		const qsizetype chunkEnd = std::min(haystack.size(), from + countChunkSize);
 		const qsizetype searchEnd = std::min(haystack.size(), chunkEnd + needle.size() - 1); // A match starting in the chunk may end past it
 		for (;;)
 		{
-			const qsizetype matchPos = indexOfWithin(haystack, needle, from, searchEnd, cs);
+			const qsizetype matchPos = indexOfWithin(haystack, needle, from, searchEnd);
 			if (matchPos < 0 || matchPos >= chunkEnd)
 				break;
 
-			if (accept(matchPos, needle.size()))
+			if (!wholeWords || isWholeWordMatch(haystack, matchPos, needle.size()))
 			{
 				onMatch(matchPos, needle.size());
 				from = matchPos + needle.size();
@@ -1564,42 +1539,33 @@ static qsizetype countLiteralMatches(const Haystack& haystack, const Needle& nee
 	return from;
 }
 
-// Counts on from 'from' as a forward find() steps, checking the deadline between matches: a long stretch without one runs to its end.
-// Returns the offset counting stopped at: haystack.size() when done.
-template <typename Accept, typename OnMatch>
-static qsizetype countRegexMatches(const QRegularExpression& rx, const QString& haystack, qsizetype from, Accept accept, OnMatch onMatch, QDeadlineTimer deadline)
+// As countByteMatches(), for a literal in a text
+static qsizetype countLiteralMatches(const CTextMatcher& matcher, const QString& text, qsizetype from, const CTextMatcher::OnMatch& onMatch, QDeadlineTimer deadline)
 {
-	for (auto it = rx.globalMatch(haystack, from); it.hasNext(); )
+	while (from < text.size())
 	{
-		const QRegularExpressionMatch match = it.next();
-		if (accept(match.capturedStart(), match.capturedLength()))
-			onMatch(match.capturedStart(), match.capturedLength());
-
-		// A global match started at the end of this one picks up where the iterator is.
-		// Never stops at 'from' itself: an empty match there is the one the call resumed at, and the next call would find it again.
-		if (match.capturedEnd() > from && deadline.hasExpired())
-			return match.capturedEnd();
+		from = matcher.forEachMatch(text, from, std::min(text.size(), from + countChunkSize), onMatch);
+		if (deadline.hasExpired())
+			break;
 	}
 
-	return haystack.size();
+	return from;
 }
 
-// Nearest match to 'from' in the given direction that 'accept' allows, stepping one position past each rejected match.
+// Nearest match to 'from' in the given direction, stepping one position past each match that is not a whole word if 'wholeWords' is set.
 // Only matches starting short of 'stopAt' count: below it forward, above it backward.
-// Returns {-1, 0} when no match is accepted.
-template <typename Haystack, typename Needle, typename Accept>
-static std::pair<qsizetype, qsizetype> acceptedLiteralMatch(
-	const Haystack& haystack, const Needle& needle, qsizetype from, qsizetype stopAt, bool backward, Qt::CaseSensitivity cs, Accept accept)
+// Returns {-1, 0} when there is none.
+static std::pair<qsizetype, qsizetype> nearestByteMatch(const QByteArray& haystack, const QByteArray& needle, qsizetype from, qsizetype stopAt, bool backward, bool wholeWords)
 {
 	while (backward ? from > stopAt : from < stopAt)
 	{
 		const qsizetype matchPos = backward
-			? lastIndexOfWithin(haystack, needle, stopAt + 1, from, cs)
-			: indexOfWithin(haystack, needle, from, std::min(haystack.size(), stopAt + needle.size() - 1), cs);
+			? lastIndexOfWithin(haystack, needle, stopAt + 1, from)
+			: indexOfWithin(haystack, needle, from, std::min(haystack.size(), stopAt + needle.size() - 1));
 		if (matchPos < 0)
 			break;
 
-		if (accept(matchPos, needle.size()))
+		if (!wholeWords || isWholeWordMatch(haystack, matchPos, needle.size()))
 			return { matchPos, needle.size() };
 
 		from = backward ? matchPos - 1 : matchPos + 1;
@@ -1608,29 +1574,10 @@ static std::pair<qsizetype, qsizetype> acceptedLiteralMatch(
 	return { -1, 0 };
 }
 
-// Accepted match nearest to 'from' in the given direction. QRegularExpression cannot search backwards, so both directions
-// scan forward once, and 'accept' is applied inside that scan because a rejected match must not cost another one.
-template <typename Accept>
-static std::pair<qsizetype, qsizetype> acceptedRegexMatch(
-	const QRegularExpression& rx, const QString& haystack, qsizetype from, bool backward, Accept accept)
+// As nearestByteMatch(), in a text
+static std::pair<qsizetype, qsizetype> nearestMatch(const CTextMatcher& matcher, const QString& text, qsizetype from, qsizetype stopAt, bool backward)
 {
-	std::pair<qsizetype, qsizetype> found{ -1, 0 };
-
-	for (auto it = rx.globalMatch(haystack, backward ? 0 : from); it.hasNext(); )
-	{
-		const QRegularExpressionMatch match = it.next();
-		if (backward && match.capturedStart() > from)
-			break;
-
-		if (!accept(match.capturedStart(), match.capturedLength()))
-			continue;
-
-		found = { match.capturedStart(), match.capturedLength() };
-		if (!backward)
-			break;
-	}
-
-	return found;
+	return backward ? matcher.lastMatch(text, stopAt + 1, from + 1) : matcher.firstMatch(text, from, stopAt);
 }
 
 // The match searchFrom(from, stopAt) returns; with 'wrapAround', a miss searches again from the far end up to where the first search began.
@@ -1706,23 +1653,28 @@ const QByteArray& CLightningFastViewerWidget::foldedData()
 	return _foldedData;
 }
 
-template <typename Search>
-auto CLightningFastViewerWidget::searchLiteral(const QString& exp, Qt::CaseSensitivity cs, Search search)
+std::optional<CLightningFastViewerWidget::ByteSearch> CLightningFastViewerWidget::byteSearchFor(const QString& exp, QTextDocument::FindFlags options)
 {
-	using Result = std::invoke_result_t<Search&, const QString&, const QString&, Qt::CaseSensitivity>;
-	if (_mode == Mode::Text)
-		return std::optional<Result>{ search(_text, exp, cs) };
-
 	// No byte can hold a character above U+00FF, and toLatin1 would fold one to '?' and match those bytes instead
 	if (std::any_of(exp.cbegin(), exp.cend(), [](QChar ch) { return ch.unicode() > 0xFF; }))
-		return std::optional<Result>{};
+		return std::nullopt;
 
-	// Hex mode searches the bytes themselves: converting the needle is free, converting the file would cost two bytes per byte on every call
+	// The search runs on the bytes themselves: converting the needle is free, converting the file would cost two bytes per byte on every call
 	// Folding both sides puts a case-insensitive search on QByteArray's exact search
 	// Folding is per byte, so offsets and the ASCII word classification both survive it
-	return std::optional<Result>{ cs == Qt::CaseSensitive
-		? search(_data, exp.toLatin1(), Qt::CaseSensitive)
-		: search(foldedData(), foldedBytes(exp.toLatin1()), Qt::CaseSensitive) };
+	if (options & QTextDocument::FindCaseSensitively)
+		return ByteSearch{ .haystack = _data, .needle = exp.toLatin1() };
+	return ByteSearch{ .haystack = foldedData(), .needle = foldedBytes(exp.toLatin1()) };
+}
+
+template <typename SearchFrom>
+FindResult CLightningFastViewerWidget::goToNearestMatch(SearchFrom searchFrom, bool backward, bool wrapAround)
+{
+	const qsizetype size = contentSize();
+	const auto [matchPos, matchLen, result] = matchWithWrapAround(searchFrom, searchStartOffset(backward, size), size, backward, wrapAround);
+	if (result != FindResult::NotFound)
+		setCurrentMatch(matchPos, matchLen);
+	return result;
 }
 
 FindResult CLightningFastViewerWidget::find(const QString& exp, QTextDocument::FindFlags options, bool wrapAround)
@@ -1734,24 +1686,18 @@ FindResult CLightningFastViewerWidget::find(const QString& exp, QTextDocument::F
 		return *result;
 
 	const bool backward = options & QTextDocument::FindBackward;
-	const bool wholeWords = options & QTextDocument::FindWholeWords;
-	const Qt::CaseSensitivity cs = (options & QTextDocument::FindCaseSensitively) ? Qt::CaseSensitive : Qt::CaseInsensitive;
+	if (_mode == Mode::Text)
+	{
+		const CTextMatcher matcher{ exp, options };
+		return goToNearestMatch([&](qsizetype from, qsizetype stopAt) { return nearestMatch(matcher, _text, from, stopAt, backward); }, backward, wrapAround);
+	}
 
-	const auto match = searchLiteral(exp, cs, [&](const auto& haystack, const auto& needle, Qt::CaseSensitivity sensitivity) {
-		const auto searchFrom = [&](qsizetype from, qsizetype stopAt) {
-			return acceptedLiteralMatch(haystack, needle, from, stopAt, backward, sensitivity, matchAcceptor(haystack, wholeWords));
-		};
-		return matchWithWrapAround(searchFrom, searchStartOffset(backward, haystack.size()), haystack.size(), backward, wrapAround);
-	});
-	if (!match)
+	const std::optional<ByteSearch> search = byteSearchFor(exp, options);
+	if (!search)
 		return FindResult::NotFound;
 
-	const auto [matchPos, matchLen, result] = *match;
-	if (result == FindResult::NotFound)
-		return result;
-
-	setCurrentMatch(matchPos, matchLen);
-	return result;
+	const bool wholeWords = options & QTextDocument::FindWholeWords;
+	return goToNearestMatch([&](qsizetype from, qsizetype stopAt) { return nearestByteMatch(search->haystack, search->needle, from, stopAt, backward, wholeWords); }, backward, wrapAround);
 }
 
 FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QTextDocument::FindFlags options, bool wrapAround)
@@ -1759,21 +1705,16 @@ FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QText
 	if (!exp.isValid() || exp.pattern().isEmpty())
 		return FindResult::NotFound;
 
-	const QRegularExpression rx = withCaseSensitivity(exp, options);
-	if (const std::optional<FindResult> result = findCountedMatch(rx, options, wrapAround))
+	if (const std::optional<FindResult> result = findCountedMatch(withCaseSensitivity(exp, options), options, wrapAround))
 		return *result;
 
 	const bool backward = options & QTextDocument::FindBackward;
-	const bool wholeWords = options & QTextDocument::FindWholeWords;
+	const CTextMatcher matcher{ exp, options };
 	const QString& haystack = regexHaystack();
 
-	const auto searchFrom = [&](qsizetype from, qsizetype /*stopAt*/) { return acceptedRegexMatch(rx, haystack, from, backward, matchAcceptor(haystack, wholeWords)); };
-	const auto [matchPos, matchLen, result] = matchWithWrapAround(searchFrom, searchStartOffset(backward, haystack.size()), haystack.size(), backward, wrapAround);
-	if (result == FindResult::NotFound)
-		return result;
-
-	setCurrentMatch(matchPos, matchLen);
-	return result;
+	// The matches that a regex search for whole words steps through depend on where it starts, so after wrapping around there may be one where the first search found none
+	const auto searchFrom = [&](qsizetype from, qsizetype /*stopAt*/) { return nearestMatch(matcher, haystack, from, backward ? -1 : haystack.size(), backward); };
+	return goToNearestMatch(searchFrom, backward, wrapAround);
 }
 
 MatchCount CLightningFastViewerWidget::countMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
@@ -1781,20 +1722,22 @@ MatchCount CLightningFastViewerWidget::countMatches(const QString& exp, QTextDoc
 	if (exp.isEmpty())
 		return MatchCount{};
 
-	const bool wholeWords = options & QTextDocument::FindWholeWords;
-	const Qt::CaseSensitivity cs = (options & QTextDocument::FindCaseSensitively) ? Qt::CaseSensitive : Qt::CaseInsensitive;
 	MatchCounting& counting = matchCountingFor(exp, options);
+	if (_mode == Mode::Text)
+	{
+		const CTextMatcher matcher{ exp, options };
+		return continueMatchCount(counting, [&](qsizetype from, auto onMatch) { return countLiteralMatches(matcher, _text, from, onMatch, deadline); });
+	}
 
-	const auto count = searchLiteral(exp, cs, [&](const auto& haystack, const auto& needle, Qt::CaseSensitivity sensitivity) {
-		return continueMatchCount(counting, [&](qsizetype from, auto onMatch) {
-			return countLiteralMatches(haystack, needle, from, sensitivity, matchAcceptor(haystack, wholeWords), onMatch, deadline);
-		});
-	});
-	if (count)
-		return *count;
+	const std::optional<ByteSearch> search = byteSearchFor(exp, options);
+	if (!search)
+	{
+		counting.countedUpTo = contentSize(); // 'exp' cannot occur in the content
+		return matchCountOf(counting);
+	}
 
-	counting.countedUpTo = contentSize(); // 'exp' cannot occur in the content
-	return matchCountOf(counting);
+	const bool wholeWords = options & QTextDocument::FindWholeWords;
+	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) { return countByteMatches(search->haystack, search->needle, from, wholeWords, onMatch, deadline); });
 }
 
 MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
@@ -1802,12 +1745,13 @@ MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& ex
 	if (!exp.isValid() || exp.pattern().isEmpty())
 		return MatchCount{};
 
-	const bool wholeWords = options & QTextDocument::FindWholeWords;
-	const QRegularExpression rx = withCaseSensitivity(exp, options);
+	const CTextMatcher matcher{ exp, options };
 	const QString& haystack = regexHaystack();
 
-	return continueMatchCount(matchCountingFor(rx, options), [&](qsizetype from, auto onMatch) {
-		return countRegexMatches(rx, haystack, from, matchAcceptor(haystack, wholeWords), onMatch, deadline);
+	return continueMatchCount(matchCountingFor(withCaseSensitivity(exp, options), options), [&](qsizetype from, auto onMatch) {
+		// Checks the deadline between matches: a long stretch without one is searched to its end.
+		// Never stops at 'from' itself: an empty match there is the one the call resumed at, and the next call would find it again.
+		return matcher.forEachMatch(haystack, from, haystack.size(), onMatch, [from, deadline](qsizetype nextFrom) { return nextFrom > from && deadline.hasExpired(); });
 	});
 }
 

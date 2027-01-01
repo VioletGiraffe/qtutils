@@ -18,7 +18,7 @@ RESTORE_COMPILER_WARNINGS
 
 enum class FindResult { NotFound, Found, FoundAfterWrapAround };
 
-// Positions in the searched content: characters in text, bytes in binary data
+// Positions in the searched content: characters in a loaded text, bytes in binary data and in content searched in blocks
 struct MatchRange
 {
 	int64_t start = 0;

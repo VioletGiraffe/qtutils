@@ -187,9 +187,17 @@ private:
 
 	// Characters in text mode, bytes in hex mode
 	[[nodiscard]] qsizetype contentSize() const;
-	// search(haystack, needle, cs) run over what a literal search for 'exp' covers; empty where 'exp' cannot occur there
-	template <typename Search>
-	auto searchLiteral(const QString& exp, Qt::CaseSensitivity cs, Search search);
+	// What an exact search runs on to find 'exp' in hex mode
+	struct ByteSearch
+	{
+		QByteArray haystack;
+		QByteArray needle;
+	};
+	// nullopt when 'exp' cannot occur in bytes
+	[[nodiscard]] std::optional<ByteSearch> byteSearchFor(const QString& exp, QTextDocument::FindFlags options);
+	// Makes the match that searchFrom() finds from the cursor the current one; see matchWithWrapAround()
+	template <typename SearchFrom>
+	FindResult goToNearestMatch(SearchFrom searchFrom, bool backward, bool wrapAround);
 	// Starts the count over unless it belongs to this pattern and these options
 	MatchCounting& matchCountingFor(MatchCounting::Pattern pattern, QTextDocument::FindFlags options);
 	// scanFrom(offset, onMatch) counts on until its deadline and returns the offset it stopped at

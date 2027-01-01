@@ -1,0 +1,141 @@
+#include "text/ctextblockdecoder.h"
+#include "qtcore_helpers/catch_qt.hpp"
+
+
+// Submodule includes
+#include "compiler/compiler_warnings_control.h"
+
+
+DISABLE_COMPILER_WARNINGS
+#include <QByteArray>
+#include <QString>
+#include <QStringEncoder>
+RESTORE_COMPILER_WARNINGS
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <random>
+#include <utility>
+#include <vector>
+
+using Unicode = CTextBlockDecoder::Unicode;
+
+namespace {
+
+constexpr std::array unicodeEncodings{
+	std::pair{ Unicode::Utf8, QStringConverter::Utf8 },
+	std::pair{ Unicode::Utf16LE, QStringConverter::Utf16LE },
+	std::pair{ Unicode::Utf16BE, QStringConverter::Utf16BE },
+	std::pair{ Unicode::Utf32LE, QStringConverter::Utf32LE },
+	std::pair{ Unicode::Utf32BE, QStringConverter::Utf32BE },
+};
+
+QString decoded(const CTextBlockDecoder& decoder, QByteArrayView bytes)
+{
+	QString text;
+	decoder.appendDecoded(bytes, text);
+	return text;
+}
+
+QString replacements(qsizetype count)
+{
+	return QString{ count, QChar{ QChar::ReplacementCharacter } };
+}
+
+// Values that start, continue and break characters in every encoding
+QByteArray randomBytes(std::mt19937& random, qsizetype size)
+{
+	static constexpr std::array<uint8_t, 24> values{ 0x00, 0x00, 0x00, 0x01, 0x10, 0x11, 'a', 'b', 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC2, 0xD8, 0xDB, 0xDC, 0xDF, 0xE0, 0xED, 0xF0, 0xF4 };
+	QByteArray bytes;
+	for (qsizetype i = 0; i < size; ++i)
+		bytes += static_cast<char>(values[random() % values.size()]);
+	return bytes;
+}
+
+} // namespace
+
+TEST_CASE("Block decoder reads valid text as Qt encoded it", "[textblockdecoder]")
+{
+	const QString text = QStringLiteral("ASCII, äöü, Привет, 漢字, 😀\U0010FFFF, \uFEFF\uFFFD");
+	for (const auto& [encoding, qtEncoding] : unicodeEncodings)
+	{
+		QStringEncoder encoder{ qtEncoding, QStringConverter::Flag::Default };
+		const QByteArray bytes = encoder.encode(text);
+		INFO(QStringConverter::nameForEncoding(qtEncoding));
+		CHECK(decoded(CTextBlockDecoder{ encoding }, bytes) == text);
+	}
+}
+
+TEST_CASE("Block decoder reads every byte through the table of an 8-bit encoding", "[textblockdecoder]")
+{
+	CHECK(decoded(CTextBlockDecoder::latin1(), QByteArray{ "a\0\xE4\xFF", 4 }) == QString::fromLatin1(QByteArray{ "a\0\xE4\xFF", 4 }));
+
+	CTextBlockDecoder::ByteTable table{};
+	table[0xCF] = u'П';
+	table['a'] = u'a';
+	CHECK(decoded(CTextBlockDecoder{ table }, "a\xCF") == QStringLiteral("aП"));
+}
+
+TEST_CASE("Block decoder replaces malformed bytes one by one", "[textblockdecoder]")
+{
+	const CTextBlockDecoder utf8{ Unicode::Utf8 };
+	CHECK(decoded(utf8, "\xC3(") == replacements(1) + u'(');
+	CHECK(decoded(utf8, "\xE2\x82") == replacements(2)); // Cut short
+	CHECK(decoded(utf8, "\xE2\x82z") == replacements(2) + u'z');
+	CHECK(decoded(utf8, "\xED\xA0\x80") == replacements(3)); // A surrogate
+	CHECK(decoded(utf8, "\xC0\xAF") == replacements(2)); // Overlong
+	CHECK(decoded(utf8, "\xE0\x9F\xBF") == replacements(3)); // Overlong
+	CHECK(decoded(utf8, "\xF4\x90\x80\x80") == replacements(4)); // Past U+10FFFF
+
+	const CTextBlockDecoder utf16{ Unicode::Utf16LE };
+	CHECK(decoded(utf16, QByteArray{ "\x00\xD8" "a\x00", 4 }) == replacements(1) + u'a'); // A high surrogate alone
+	CHECK(decoded(utf16, QByteArray{ "\x00\xDC" "a\x00", 4 }) == replacements(1) + u'a'); // A low surrogate alone
+	CHECK(decoded(utf16, QByteArray{ "a\x00" "b", 3 }) == u'a' + replacements(1)); // Cut short
+
+	const CTextBlockDecoder utf32{ Unicode::Utf32BE };
+	CHECK(decoded(utf32, QByteArray{ "\x00\x11\x00\x00" "\x00\x00\xD8\x00" "\x00\x00\x00" "a", 12 }) == replacements(2) + u'a');
+	CHECK(decoded(utf32, QByteArray{ "\x00\x00\x00" "a" "\x00\x00", 6 }) == u'a' + replacements(1)); // Cut short
+}
+
+TEST_CASE("Block decoder gives the same characters wherever the text is split", "[textblockdecoder]")
+{
+	std::mt19937 random{ 1 };
+	std::vector<CTextBlockDecoder> decoders{ CTextBlockDecoder::latin1() };
+	for (const auto& encoding : unicodeEncodings)
+		decoders.emplace_back(encoding.first);
+
+	for (size_t decoderIndex = 0; decoderIndex < decoders.size(); ++decoderIndex)
+	{
+		const CTextBlockDecoder& decoder = decoders[decoderIndex];
+		for (qsizetype size = 0; size < 64; ++size)
+		{
+			const QByteArray bytes = randomBytes(random, size);
+			const QString whole = decoded(decoder, bytes);
+
+			std::vector<qsizetype> boundaries;
+			for (qsizetype charCount = 0; charCount <= whole.size(); ++charCount)
+			{
+				if (charCount == 0 || !whole[charCount - 1].isHighSurrogate())
+					boundaries.push_back(decoder.byteLength(bytes, charCount));
+			}
+			REQUIRE(boundaries.back() == size);
+
+			for (qsizetype position = 0; position <= size; ++position)
+			{
+				// As little as boundaryAtOrAfter() may be given
+				constexpr qsizetype context = CTextBlockDecoder::maxCharBytes;
+				const qsizetype blockStart = std::max<qsizetype>(position - context, 0) / context * context;
+				const qsizetype blockEnd = std::min(position + context, size);
+				const qsizetype boundary = blockStart + decoder.boundaryAtOrAfter(QByteArrayView{ bytes }.sliced(blockStart, blockEnd - blockStart), position - blockStart);
+
+				INFO("Decoder " << decoderIndex << ", size " << size << ", position " << position << ", bytes " << bytes.toHex(' '));
+				REQUIRE(boundary == *std::ranges::lower_bound(boundaries, position));
+
+				const QString before = decoded(decoder, QByteArrayView{ bytes }.first(boundary));
+				REQUIRE(before + decoded(decoder, QByteArrayView{ bytes }.sliced(boundary)) == whole);
+				REQUIRE(decoder.byteLength(bytes, before.size()) == boundary);
+			}
+		}
+	}
+}

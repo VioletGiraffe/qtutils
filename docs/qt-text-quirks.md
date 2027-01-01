@@ -1,6 +1,6 @@
 # Qt text quirks
 
-Known traps of `QFontMetrics` and of `QTextDocument`'s HTML and Markdown conversions, with their remedies.
+Known traps of `QFontMetrics`, of case-insensitive search and of `QTextDocument`'s HTML and Markdown conversions, with their remedies.
 
 ## Rounded widths
 
@@ -17,6 +17,12 @@ Known traps of `QFontMetrics` and of `QTextDocument`'s HTML and Markdown convers
   `horizontalAdvance(QChar)` leaves the letter spacing out.
 - The offscreen platform has no fonts on Windows and draws every character as a box, a whole number of pixels wide. A test of text
   drawing needs `QFontDatabase::addApplicationFont()` there.
+
+## Case-insensitive search
+
+- Ignoring case, `QStringMatcher` never finds a pattern with characters outside the BMP, such as emoji (Qt 6.12.1).
+  `QString::indexOf()` doesn't either once the text is over 500 characters and the pattern over 5 UTF-16 units. `lastIndexOf()` does.
+- Remedy: `CTextMatcher` (`text/ctextmatcher.h`) finds them.
 
 ## Markdown export: `QTextDocument::toMarkdown()`
 

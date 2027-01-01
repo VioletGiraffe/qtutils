@@ -57,6 +57,9 @@ SOURCES += \
 	naturalsort_test.cpp \
 	rowselection_test.cpp \
 	scopedapplicationlog_test.cpp \
+	textblockdecoder_test.cpp \
+	textblocksearch_test.cpp \
 	texteditsearch_test.cpp \
+	textmatcher_test.cpp \
 	wheelstepcounter_test.cpp \
 	widgetutils_test.cpp

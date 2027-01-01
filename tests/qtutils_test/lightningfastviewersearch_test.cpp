@@ -130,6 +130,18 @@ TEST_CASE("Case sensitivity selects the matches counted", "[lightningviewer][cou
 	CHECK(countAtOnce(viewer, QStringLiteral("foo"), QTextDocument::FindCaseSensitively).total == 1);
 }
 
+TEST_CASE("An emoji is found in a long text when case is ignored", "[lightningviewer][find][count]")
+{
+	CLightningFastViewerWidget viewer;
+	viewer.setText(QString{ 1000, u'x' } + QStringLiteral("Hello 😀 hello 😀"));
+	const QString pattern = QStringLiteral("hello 😀");
+
+	REQUIRE(viewer.find(pattern) == FindResult::Found);
+	const MatchCount count = countAtOnce(viewer, pattern);
+	CHECK(count.total == 2);
+	CHECK(count.number == 1);
+}
+
 TEST_CASE("Regex count skips empty matches and resumes past them", "[lightningviewer][count][regex]")
 {
 	const QRegularExpression pattern{ QStringLiteral("x*") };
