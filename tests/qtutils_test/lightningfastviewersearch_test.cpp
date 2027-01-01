@@ -142,6 +142,26 @@ TEST_CASE("An emoji is found in a long text when case is ignored", "[lightningvi
 	CHECK(count.number == 1);
 }
 
+TEST_CASE("A regex too complex for the text is told from one not found", "[lightningviewer][find][count][regex]")
+{
+	CLightningFastViewerWidget viewer;
+	viewer.setText(QString{ 40, u'a' } + QStringLiteral("! b b"));
+	const QRegularExpression complex{ QStringLiteral("(a+)+$|b") };
+
+	CHECK(viewer.find(complex, {}, true) == FindResult::GaveUp);
+	const MatchCount count = countAtOnce(viewer, complex);
+	CHECK(count.gaveUp);
+	CHECK(count.total == 0);
+	CHECK(viewer.find(complex, {}, true) == FindResult::GaveUp); // Nor does the complete count tell that there is no match
+
+	viewer.moveToEnd(); // At the last "b"
+	CHECK(viewer.find(complex, {}, true) == FindResult::Found);
+
+	const QRegularExpression absent{ QStringLiteral("c+") };
+	CHECK(viewer.find(absent, {}, true) == FindResult::NotFound);
+	CHECK(!countAtOnce(viewer, absent).gaveUp);
+}
+
 TEST_CASE("Regex count skips empty matches and resumes past them", "[lightningviewer][count][regex]")
 {
 	const QRegularExpression pattern{ QStringLiteral("x*") };

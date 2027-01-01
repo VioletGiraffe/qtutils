@@ -180,20 +180,6 @@ static std::optional<QRegularExpression> regexForMissedLiteral(const QString& li
 	return withCaseSensitivity(QRegularExpression{ pattern }, flags);
 }
 
-// The match found from the view's cursor on, else from the far end; a null cursor when there is none
-template <class TextEdit, class Expression>
-static std::pair<FindResult, QTextCursor> findWrappingAround(const TextEdit& view, const Expression& expression, QTextDocument::FindFlags flags)
-{
-	const QTextDocument& document = *view.document();
-	if (const QTextCursor match = document.find(expression, view.textCursor(), flags); !match.isNull())
-		return { FindResult::Found, match };
-
-	QTextCursor farEnd{ view.document() };
-	farEnd.movePosition(flags.testFlag(QTextDocument::FindBackward) ? QTextCursor::End : QTextCursor::Start);
-	const QTextCursor match = document.find(expression, farEnd, flags);
-	return { match.isNull() ? FindResult::NotFound : FindResult::FoundAfterWrapAround, match };
-}
-
 // The scroll bar steps, lines or pixels, to scroll down for a line at 'y' in the viewport to get its context above
 static int scrollStepsToContext(const QPlainTextEdit& view, int y)
 {
@@ -245,28 +231,43 @@ static double placeInContent(const QTextEdit& view, int position)
 template <class TextEdit>
 static constexpr std::chrono::milliseconds layoutSettleTime{ std::is_same_v<TextEdit, QTextEdit> ? 100 : 0 };
 
-// The next match of 'pattern' in 'text' at or after 'offset' as {index, length}; index -1 when there is none
-static std::pair<int, int> nextMatchIn(const QString& text, const QString& pattern, int offset, Qt::CaseSensitivity cs)
+struct BlockMatch
 {
-	return { static_cast<int>(text.indexOf(pattern, offset, cs)), static_cast<int>(pattern.size()) };
+	int index = -1; // -1 when there is no match
+	int length = 0;
+	bool gaveUp = false; // The regex search failed
+};
+
+// The next match of 'pattern' in 'text' at or after 'offset'
+static BlockMatch nextMatchIn(const QString& text, const QString& pattern, int offset, Qt::CaseSensitivity cs)
+{
+	return { .index = static_cast<int>(text.indexOf(pattern, offset, cs)), .length = static_cast<int>(pattern.size()) };
 }
 
 // 'pattern' must carry the case sensitivity of the search
-static std::pair<int, int> nextMatchIn(const QString& text, const QRegularExpression& pattern, int offset, Qt::CaseSensitivity /*cs*/)
+static BlockMatch nextMatchIn(const QString& text, const QRegularExpression& pattern, int offset, Qt::CaseSensitivity /*cs*/)
 {
-	QRegularExpressionMatch match;
-	const auto index = static_cast<int>(text.indexOf(pattern, offset, &match));
-	return { index, index < 0 ? 0 : static_cast<int>(match.capturedLength()) };
+	const QRegularExpressionMatch match = pattern.match(text, regexSearchStart(text, offset));
+	if (!match.hasMatch())
+		return { .gaveUp = !match.isValid() };
+	return { .index = static_cast<int>(match.capturedStart()), .length = static_cast<int>(match.capturedLength()) };
 }
 
+struct ScanProgress
+{
+	int resumeAt; // The document's character count when done
+	bool gaveUp; // The regex search failed in some block: its matches from some position on are missing
+};
+
 // Calls onMatch(position, length) for every non-empty match a forward QTextDocument::find() steps through from 'from', until the deadline.
-// Returns where to resume: the document's character count when done.
+// After a regex gives up in a block, goes on with the next block.
 // Searches as find() does, block by block, but copies each block's text once: find() copies it on every call, once per match on a long line.
 template <class Expression, class OnMatch>
-static int forEachMatch(const QTextDocument& document, const Expression& pattern, QTextDocument::FindFlags flags, int from, QDeadlineTimer deadline, const OnMatch& onMatch)
+static ScanProgress forEachMatch(const QTextDocument& document, const Expression& pattern, QTextDocument::FindFlags flags, int from, QDeadlineTimer deadline, const OnMatch& onMatch)
 {
 	const Qt::CaseSensitivity cs = flags.testFlag(QTextDocument::FindCaseSensitively) ? Qt::CaseSensitive : Qt::CaseInsensitive;
 	const bool wholeWords = flags.testFlag(QTextDocument::FindWholeWords);
+	bool gaveUp = false;
 
 	for (QTextBlock block = document.findBlock(from); block.isValid(); block = block.next())
 	{
@@ -275,7 +276,8 @@ static int forEachMatch(const QTextDocument& document, const Expression& pattern
 
 		for (int offset = std::max(from - block.position(), 0); offset <= text.size(); )
 		{
-			const auto [index, length] = nextMatchIn(text, pattern, offset, cs);
+			const auto [index, length, gaveUpHere] = nextMatchIn(text, pattern, offset, cs);
+			gaveUp |= gaveUpHere;
 			if (index < 0)
 				break;
 
@@ -292,14 +294,38 @@ static int forEachMatch(const QTextDocument& document, const Expression& pattern
 
 			offset = length > 0 ? end : index + 1;
 			if (deadline.hasExpired())
-				return block.position() + offset;
+				return { .resumeAt = block.position() + offset, .gaveUp = gaveUp };
 		}
 
 		if (deadline.hasExpired())
-			return block.position() + block.length();
+			return { .resumeAt = block.position() + block.length(), .gaveUp = gaveUp };
 	}
 
-	return document.characterCount();
+	return { .resumeAt = document.characterCount(), .gaveUp = gaveUp };
+}
+
+// The match found from the view's cursor on, else from the far end; a null cursor when there is none
+template <class TextEdit, class Expression>
+static std::pair<FindResult, QTextCursor> findWrappingAround(const TextEdit& view, const Expression& expression, QTextDocument::FindFlags flags)
+{
+	const QTextDocument& document = *view.document();
+	if (const QTextCursor match = document.find(expression, view.textCursor(), flags); !match.isNull())
+		return { FindResult::Found, match };
+
+	QTextCursor farEnd{ view.document() };
+	farEnd.movePosition(flags.testFlag(QTextDocument::FindBackward) ? QTextCursor::End : QTextCursor::Start);
+	const QTextCursor match = document.find(expression, farEnd, flags);
+	if (!match.isNull())
+		return { FindResult::FoundAfterWrapAround, match };
+
+	// QTextDocument::find() does not report that a regex gave up, so a regex that is not found is searched for once more
+	if constexpr (std::is_same_v<Expression, QRegularExpression>)
+	{
+		const ScanProgress scanned = forEachMatch(document, withCaseSensitivity(expression, flags), flags, 0, QDeadlineTimer{ QDeadlineTimer::Forever }, [](int /*position*/, int /*length*/) {});
+		if (scanned.gaveUp)
+			return { FindResult::GaveUp, match };
+	}
+	return { FindResult::NotFound, match };
 }
 
 // QTextDocument::find() finds nothing for an empty string; an empty regex matches only empty strings, which do not count
@@ -424,7 +450,7 @@ FindResult CTextEditSearchInterface<TextEdit>::findMatch(const Expression& patte
 		return *result;
 
 	const auto [result, match] = findWrappingAround(_textEdit, pattern, flags);
-	if (result != FindResult::NotFound)
+	if (isFound(result))
 		setCurrentMatch(match);
 	return result;
 }
@@ -465,9 +491,11 @@ MatchCount CTextEditSearchInterface<TextEdit>::countMatchesOf(const Expression& 
 		if constexpr (std::is_same_v<Expression, QRegularExpression>)
 			searchPattern = withCaseSensitivity(pattern, flags);
 
-		counting.countedUpTo = forEachMatch(document, searchPattern, flags, static_cast<int>(counting.countedUpTo), deadline, [&counting](int position, int length) {
+		const auto [resumeAt, gaveUp] = forEachMatch(document, searchPattern, flags, static_cast<int>(counting.countedUpTo), deadline, [&counting](int position, int length) {
 			counting.add(position, length);
 		});
+		counting.countedUpTo = resumeAt;
+		counting.gaveUp |= gaveUp;
 	}
 
 	_highlight = highlight;
@@ -561,7 +589,7 @@ std::optional<FindResult> CTextEditSearchInterface<TextEdit>::findCountedMatch(c
 	if (!found)
 		return std::nullopt;
 
-	if (found->first != FindResult::NotFound)
+	if (isFound(found->first))
 		selectMatch(found->second);
 	return found->first;
 }

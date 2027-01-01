@@ -52,7 +52,7 @@ void MatchCounting::add(int64_t start, int64_t length)
 
 MatchCount MatchCounting::count(int64_t contentSize, std::optional<int64_t> selectedStart) const
 {
-	MatchCount result{ .total = total, .stored = static_cast<int64_t>(matches->size()), .scanned = countedUpTo, .contentSize = contentSize };
+	MatchCount result{ .total = total, .stored = static_cast<int64_t>(matches->size()), .scanned = countedUpTo, .contentSize = contentSize, .gaveUp = gaveUp };
 	if (!selectedStart)
 		return result;
 
@@ -65,7 +65,7 @@ MatchCount MatchCounting::count(int64_t contentSize, std::optional<int64_t> sele
 
 std::optional<std::pair<FindResult, MatchRange>> MatchCounting::findStored(int64_t from, bool backward, bool wrapAround, int64_t contentSize) const
 {
-	if (countedUpTo < contentSize || static_cast<int64_t>(matches->size()) != total)
+	if (countedUpTo < contentSize || gaveUp || static_cast<int64_t>(matches->size()) != total)
 		return std::nullopt;
 
 	if (matches->empty())
@@ -85,6 +85,12 @@ QRegularExpression withCaseSensitivity(QRegularExpression rx, QTextDocument::Fin
 {
 	rx.setPatternOptions(rx.patternOptions().setFlag(QRegularExpression::CaseInsensitiveOption, !flags.testFlag(QTextDocument::FindCaseSensitively)));
 	return rx;
+}
+
+qsizetype regexSearchStart(const QString& text, qsizetype position)
+{
+	const bool splitsPair = position > 0 && position < text.size() && text[position].isLowSurrogate() && text[position - 1].isHighSurrogate();
+	return position + (splitsPair ? 1 : 0);
 }
 
 MatchIndexRange matchesOverlapping(const MatchList& matches, int64_t from, int64_t to)

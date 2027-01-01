@@ -167,6 +167,22 @@ TEST_CASE("Whole words in binary content are ASCII words", "[textblocksearch]")
 	}
 }
 
+TEST_CASE("Search tells in which range a regex gave up", "[textblocksearch]")
+{
+	const ByteArraySource source{ QByteArray{ 40, 'a' } + "!" + QByteArray{ 2 * CTextBlockSearch::maxRegexReach, ' ' } + "b" };
+	const CTextBlockSearch search{ source, CTextBlockDecoder::latin1(), CTextMatcher{ QRegularExpression{ QStringLiteral("(a+)+$|b") }, {} } };
+
+	const auto complexRange = search.matchesStartingIn(0, 50);
+	REQUIRE(complexRange);
+	CHECK(complexRange->gaveUp);
+	CHECK(complexRange->nextFrom == 50);
+
+	const auto lastRange = search.matchesStartingIn(source.size() - 10, source.size());
+	REQUIRE(lastRange);
+	CHECK(!lastRange->gaveUp);
+	CHECK(lastRange->ranges == std::vector<MatchRange>{ { source.size() - 1, 1 } });
+}
+
 TEST_CASE("Search reports content it cannot read", "[textblocksearch]")
 {
 	ByteArraySource source{ QByteArrayLiteral("needle needle needle") };

@@ -26,7 +26,6 @@ RESTORE_COMPILER_WARNINGS
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <tuple>
 
 using GlyphSubstitution::isPrintableAscii;
 
@@ -1544,7 +1543,7 @@ static qsizetype countLiteralMatches(const CTextMatcher& matcher, const QString&
 {
 	while (from < text.size())
 	{
-		from = matcher.forEachMatch(text, from, std::min(text.size(), from + countChunkSize), onMatch);
+		from = matcher.forEachMatch(text, from, std::min(text.size(), from + countChunkSize), onMatch).nextFrom;
 		if (deadline.hasExpired())
 			break;
 	}
@@ -1554,8 +1553,7 @@ static qsizetype countLiteralMatches(const CTextMatcher& matcher, const QString&
 
 // Nearest match to 'from' in the given direction, stepping one position past each match that is not a whole word if 'wholeWords' is set.
 // Only matches starting short of 'stopAt' count: below it forward, above it backward.
-// Returns {-1, 0} when there is none.
-static std::pair<qsizetype, qsizetype> nearestByteMatch(const QByteArray& haystack, const QByteArray& needle, qsizetype from, qsizetype stopAt, bool backward, bool wholeWords)
+static CTextMatcher::Match nearestByteMatch(const QByteArray& haystack, const QByteArray& needle, qsizetype from, qsizetype stopAt, bool backward, bool wholeWords)
 {
 	while (backward ? from > stopAt : from < stopAt)
 	{
@@ -1566,16 +1564,16 @@ static std::pair<qsizetype, qsizetype> nearestByteMatch(const QByteArray& haysta
 			break;
 
 		if (!wholeWords || isWholeWordMatch(haystack, matchPos, needle.size()))
-			return { matchPos, needle.size() };
+			return { .position = matchPos, .length = needle.size() };
 
 		from = backward ? matchPos - 1 : matchPos + 1;
 	}
 
-	return { -1, 0 };
+	return {};
 }
 
 // As nearestByteMatch(), in a text
-static std::pair<qsizetype, qsizetype> nearestMatch(const CTextMatcher& matcher, const QString& text, qsizetype from, qsizetype stopAt, bool backward)
+static CTextMatcher::Match nearestMatch(const CTextMatcher& matcher, const QString& text, qsizetype from, qsizetype stopAt, bool backward)
 {
 	return backward ? matcher.lastMatch(text, stopAt + 1, from + 1) : matcher.firstMatch(text, from, stopAt);
 }
@@ -1583,18 +1581,20 @@ static std::pair<qsizetype, qsizetype> nearestMatch(const CTextMatcher& matcher,
 // The match searchFrom(from, stopAt) returns; with 'wrapAround', a miss searches again from the far end up to where the first search began.
 // stopAt bounds the match starts: below it forward, above it backward. A searchFrom that cannot stop early may ignore it.
 template <typename SearchFrom>
-static std::tuple<qsizetype, qsizetype, FindResult> matchWithWrapAround(SearchFrom searchFrom, qsizetype from, qsizetype haystackSize, bool backward, bool wrapAround)
+static std::pair<CTextMatcher::Match, FindResult> matchWithWrapAround(SearchFrom searchFrom, qsizetype from, qsizetype haystackSize, bool backward, bool wrapAround)
 {
-	const auto [pos, length] = searchFrom(from, backward ? -1 : haystackSize);
-	if (pos >= 0)
-		return { pos, length, FindResult::Found };
+	const CTextMatcher::Match match = searchFrom(from, backward ? -1 : haystackSize);
+	if (match.position >= 0)
+		return { match, FindResult::Found };
 
 	const qsizetype wrapFrom = backward ? haystackSize - 1 : 0;
 	if (!wrapAround || from == wrapFrom) // A first search starting at the far end already covered everything
-		return { pos, length, FindResult::NotFound };
+		return { match, match.gaveUp ? FindResult::GaveUp : FindResult::NotFound };
 
-	const auto [wrappedPos, wrappedLength] = searchFrom(wrapFrom, from);
-	return { wrappedPos, wrappedLength, wrappedPos >= 0 ? FindResult::FoundAfterWrapAround : FindResult::NotFound };
+	const CTextMatcher::Match wrappedMatch = searchFrom(wrapFrom, from);
+	if (wrappedMatch.position >= 0)
+		return { wrappedMatch, FindResult::FoundAfterWrapAround };
+	return { wrappedMatch, match.gaveUp || wrappedMatch.gaveUp ? FindResult::GaveUp : FindResult::NotFound };
 }
 
 std::optional<MatchRange> CLightningFastViewerWidget::currentMatch() const
@@ -1671,9 +1671,9 @@ template <typename SearchFrom>
 FindResult CLightningFastViewerWidget::goToNearestMatch(SearchFrom searchFrom, bool backward, bool wrapAround)
 {
 	const qsizetype size = contentSize();
-	const auto [matchPos, matchLen, result] = matchWithWrapAround(searchFrom, searchStartOffset(backward, size), size, backward, wrapAround);
-	if (result != FindResult::NotFound)
-		setCurrentMatch(matchPos, matchLen);
+	const auto [match, result] = matchWithWrapAround(searchFrom, searchStartOffset(backward, size), size, backward, wrapAround);
+	if (isFound(result))
+		setCurrentMatch(match.position, match.length);
 	return result;
 }
 
@@ -1748,10 +1748,13 @@ MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& ex
 	const CTextMatcher matcher{ exp, options };
 	const QString& haystack = regexHaystack();
 
-	return continueMatchCount(matchCountingFor(withCaseSensitivity(exp, options), options), [&](qsizetype from, auto onMatch) {
+	MatchCounting& counting = matchCountingFor(withCaseSensitivity(exp, options), options);
+	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) {
 		// Checks the deadline between matches: a long stretch without one is searched to its end.
 		// Never stops at 'from' itself: an empty match there is the one the call resumed at, and the next call would find it again.
-		return matcher.forEachMatch(haystack, from, haystack.size(), onMatch, [from, deadline](qsizetype nextFrom) { return nextFrom > from && deadline.hasExpired(); });
+		const auto [countedUpTo, gaveUp] = matcher.forEachMatch(haystack, from, haystack.size(), onMatch, [from, deadline](qsizetype nextFrom) { return nextFrom > from && deadline.hasExpired(); });
+		counting.gaveUp = gaveUp;
+		return countedUpTo;
 	});
 }
 
@@ -1866,7 +1869,7 @@ std::optional<FindResult> CLightningFastViewerWidget::findCountedMatch(const Mat
 	if (!found)
 		return std::nullopt;
 
-	if (found->first != FindResult::NotFound)
+	if (isFound(found->first))
 		setCurrentMatch(found->second.start, found->second.length);
 	return found->first;
 }

@@ -11,20 +11,19 @@ DISABLE_COMPILER_WARNINGS
 #include <QString>
 RESTORE_COMPILER_WARNINGS
 
-#include <utility>
 #include <vector>
 
-using Match = std::pair<qsizetype, qsizetype>;
+using Match = CTextMatcher::Match;
 using Pattern = MatchCounting::Pattern;
 
-static constexpr Match noMatch{ -1, 0 };
+static constexpr Match noMatch{};
 
-static std::vector<Match> matchesIn(const CTextMatcher& matcher, const QString& text, qsizetype from, qsizetype end, qsizetype* nextFrom = nullptr)
+static std::vector<Match> matchesIn(const CTextMatcher& matcher, const QString& text, qsizetype from, qsizetype end, qsizetype& nextFrom)
 {
 	std::vector<Match> matches;
-	const qsizetype next = matcher.forEachMatch(text, from, end, [&](qsizetype position, qsizetype length) { matches.push_back({ position, length }); });
-	if (nextFrom)
-		*nextFrom = next;
+	const CTextMatcher::Progress progress = matcher.forEachMatch(text, from, end, [&](qsizetype position, qsizetype length) { matches.push_back({ position, length }); });
+	CHECK(!progress.gaveUp);
+	nextFrom = progress.nextFrom;
 	return matches;
 }
 
@@ -35,9 +34,9 @@ TEST_CASE("Matcher takes the whole matches that start in the range", "[textmatch
 	{
 		const CTextMatcher matcher{ pattern, {} };
 		qsizetype nextFrom = -1;
-		CHECK(matchesIn(matcher, text, 0, 3, &nextFrom) == std::vector<Match>{ { 0, 2 }, { 2, 2 } });
+		CHECK(matchesIn(matcher, text, 0, 3, nextFrom) == std::vector<Match>{ { 0, 2 }, { 2, 2 } });
 		CHECK(nextFrom == 4); // Past the match that goes over the end
-		CHECK(matchesIn(matcher, text, 1, 5, &nextFrom) == std::vector<Match>{ { 2, 2 } });
+		CHECK(matchesIn(matcher, text, 1, 5, nextFrom) == std::vector<Match>{ { 2, 2 } });
 		CHECK(nextFrom == 5);
 
 		CHECK(matcher.firstMatch(text, 1, 7) == Match{ 2, 2 });
@@ -56,7 +55,7 @@ TEST_CASE("Matcher stops when told to", "[textmatcher]")
 	std::vector<qsizetype> offeredStops;
 	const qsizetype nextFrom = matcher.forEachMatch(QStringLiteral("aa a a"), 0, 6,
 		[&](qsizetype position, qsizetype /*length*/) { positions.push_back(position); },
-		[&](qsizetype next) { offeredStops.push_back(next); return next == 4; });
+		[&](qsizetype next) { offeredStops.push_back(next); return next == 4; }).nextFrom;
 
 	CHECK(nextFrom == 4);
 	CHECK(positions == std::vector<qsizetype>{ 3 });
@@ -88,6 +87,28 @@ TEST_CASE("Matcher finds an emoji in a long text when case is ignored", "[textma
 	CHECK(matcher.lastMatch(text, 0, text.size()) == Match{ 1009, 8 });
 }
 
+TEST_CASE("Matcher tells when a regex gave up", "[textmatcher]")
+{
+	const QString text = QString{ 40, u'a' } + QStringLiteral("! b b");
+	const CTextMatcher matcher{ QRegularExpression{ QStringLiteral("(a+)+$|b") }, {} };
+
+	CHECK(matcher.forEachMatch(text, 0, text.size(), [](qsizetype, qsizetype) { FAIL(); }).gaveUp);
+	CHECK(matcher.firstMatch(text, 0, text.size()) == Match{ .gaveUp = true });
+	CHECK(matcher.lastMatch(text, 0, text.size()) == Match{ .gaveUp = true });
+	CHECK(matcher.firstMatch(text, 41, text.size()) == Match{ 42, 1 }); // Past the part that is too complex
+
+	const QString invalidText = QStringLiteral("b") + QChar{ 0xD83D }; // A surrogate alone
+	CHECK(matcher.firstMatch(invalidText, 0, invalidText.size()) == Match{ .gaveUp = true });
+}
+
+TEST_CASE("Matcher searches on from inside a surrogate pair", "[textmatcher]")
+{
+	const QString text = QStringLiteral("😀a");
+	for (const Pattern& pattern : { Pattern{ QStringLiteral("a") }, Pattern{ QRegularExpression{ QStringLiteral("a") } } })
+		CHECK(CTextMatcher{ pattern, {} }.firstMatch(text, 1, text.size()) == Match{ 2, 1 });
+	CHECK(CTextMatcher{ QRegularExpression{ QStringLiteral("c") }, {} }.firstMatch(text, 1, text.size()) == noMatch);
+}
+
 TEST_CASE("Matcher finds no empty match and nothing for an empty pattern or an invalid regex", "[textmatcher]")
 {
 	const QString text = QStringLiteral("text (");
@@ -95,7 +116,7 @@ TEST_CASE("Matcher finds no empty match and nothing for an empty pattern or an i
 	{
 		const CTextMatcher matcher{ pattern, {} };
 		qsizetype nextFrom = -1;
-		CHECK(matchesIn(matcher, text, 0, text.size(), &nextFrom).empty());
+		CHECK(matchesIn(matcher, text, 0, text.size(), nextFrom).empty());
 		CHECK(nextFrom == text.size());
 		CHECK(matcher.firstMatch(text, 0, text.size()) == noMatch);
 		CHECK(matcher.lastMatch(text, 0, text.size()) == noMatch);

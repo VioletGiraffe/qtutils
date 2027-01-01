@@ -123,7 +123,8 @@ private:
 	[[nodiscard]] QTextDocument::FindFlags optionFlags() const;
 	void clearMatchCount();
 	void showMatchCount(const MatchCount& count);
-	void showNotFound();
+	// gaveUp: as in FindResult::GaveUp
+	void showNotFound(bool gaveUp);
 	// Returns false and shows nothing if the pattern is valid
 	bool showInvalidPatternError();
 	// Tints the pattern field red while its pattern is invalid or matches nothing

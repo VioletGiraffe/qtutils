@@ -286,7 +286,8 @@ void CFindBar::findMatch(bool backward)
 	switch (result)
 	{
 	case FindResult::NotFound:
-		showNotFound();
+	case FindResult::GaveUp:
+		showNotFound(result == FindResult::GaveUp);
 		return;
 	case FindResult::FoundAfterWrapAround:
 		showWrapAroundNotice(backward);
@@ -314,10 +315,10 @@ bool CFindBar::showInvalidPatternError()
 	return true;
 }
 
-void CFindBar::showNotFound()
+void CFindBar::showNotFound(bool gaveUp)
 {
 	clearMatchCount();
-	_statusLabel->setText(tr("Not found"));
+	_statusLabel->setText(gaveUp ? tr("Nothing found: the regex may be too complex") : tr("Not found"));
 	setPatternErrorTint(true);
 }
 
@@ -445,7 +446,9 @@ void CFindBar::showMatchCount(const MatchCount& count)
 	_countLabel->setText(QStringLiteral("%1/%2%3").arg(number, QString::number(count.total), count.complete() ? QString{} : QStringLiteral("+")));
 	// The list covers the whole content only once the count does
 	_listMatchesButton->setEnabled(count.stored > 0 && count.complete());
-	if (count.stored < count.total)
+	if (count.gaveUp)
+		_statusLabel->setText(tr("Matches may be missing: the regex may be too complex"));
+	else if (count.stored < count.total)
 		_statusLabel->setText(tr("Only the first %1 matches are highlighted and listed").arg(QLocale{}.toString(static_cast<qlonglong>(count.stored))));
 }
 
@@ -473,8 +476,10 @@ void CFindBar::continueMatchCount(QDeadlineTimer deadline)
 	if (count.complete())
 	{
 		stopMatchCount();
-		if (count.total == 0)
-			showNotFound();
+		if (count.total == 0 && count.gaveUp)
+			clearMatchCount(); // Find may have found a match that the count did not get to: the status set above is true either way
+		else if (count.total == 0)
+			showNotFound(false);
 	}
 	else if (!_countTimer->isActive())
 	{

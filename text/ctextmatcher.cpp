@@ -7,6 +7,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <utility>
 #include <variant>
 
 // The first match at 'from' or later, ignoring case; negative when there is none. 'needle' must not be empty.
@@ -43,15 +44,16 @@ std::optional<qsizetype> CTextMatcher::literalLength() const
 	return literal ? std::optional{ literal->size() } : std::nullopt;
 }
 
-qsizetype CTextMatcher::forEachMatch(const QString& text, qsizetype from, qsizetype end, const OnMatch& onMatch, const ShouldStop& shouldStop) const
+CTextMatcher::Progress CTextMatcher::forEachMatch(const QString& text, qsizetype from, qsizetype end, const OnMatch& onMatch, const ShouldStop& shouldStop) const
 {
 	if (const QRegularExpression* const regex = std::get_if<QRegularExpression>(&_pattern))
 	{
-		for (auto it = regex->globalMatch(text, from); it.hasNext(); )
+		auto it = regex->globalMatch(text, regexSearchStart(text, from));
+		while (it.hasNext())
 		{
 			const QRegularExpressionMatch match = it.next();
 			if (match.capturedStart() >= end)
-				break;
+				return { .nextFrom = std::max(from, end) };
 
 			if (isAcceptable(text, match.capturedStart(), match.capturedLength()))
 				onMatch(match.capturedStart(), match.capturedLength());
@@ -59,10 +61,10 @@ qsizetype CTextMatcher::forEachMatch(const QString& text, qsizetype from, qsizet
 			// A global match started at the end of this one picks up where the iterator is
 			from = match.capturedEnd();
 			if (shouldStop && shouldStop(from))
-				return from;
+				return { .nextFrom = from };
 		}
 
-		return std::max(from, end);
+		return { .nextFrom = std::max(from, end), .gaveUp = !it.isValid() };
 	}
 
 	const qsizetype length = std::get<QString>(_pattern).size();
@@ -74,35 +76,37 @@ qsizetype CTextMatcher::forEachMatch(const QString& text, qsizetype from, qsizet
 
 		from = position + (acceptable ? length : 1);
 		if (shouldStop && shouldStop(from))
-			return from;
+			return { .nextFrom = from };
 	}
 
-	return std::max(from, end);
+	return { .nextFrom = std::max(from, end) };
 }
 
-std::pair<qsizetype, qsizetype> CTextMatcher::firstMatch(const QString& text, qsizetype from, qsizetype end) const
+CTextMatcher::Match CTextMatcher::firstMatch(const QString& text, qsizetype from, qsizetype end) const
 {
-	std::pair<qsizetype, qsizetype> found{ -1, 0 };
-	forEachMatch(text, from, end, [&found](qsizetype position, qsizetype length) { found = { position, length }; }, [&found](qsizetype /*nextFrom*/) { return found.first >= 0; });
+	Match found;
+	const auto keepMatch = [&found](qsizetype position, qsizetype length) { found = { .position = position, .length = length }; };
+	found.gaveUp = forEachMatch(text, from, end, keepMatch, [&found](qsizetype /*nextFrom*/) { return found.position >= 0; }).gaveUp;
 	return found;
 }
 
-std::pair<qsizetype, qsizetype> CTextMatcher::lastMatch(const QString& text, qsizetype from, qsizetype end) const
+CTextMatcher::Match CTextMatcher::lastMatch(const QString& text, qsizetype from, qsizetype end) const
 {
 	const QString* const literal = std::get_if<QString>(&_pattern);
 	if (!literal)
 	{
 		// QRegularExpression cannot search backward
-		std::pair<qsizetype, qsizetype> found{ -1, 0 };
-		forEachMatch(text, 0, end, [&found, from](qsizetype position, qsizetype length) {
+		Match found;
+		const auto keepMatch = [&found, from](qsizetype position, qsizetype length) {
 			if (position >= from)
-				found = { position, length };
-		});
+				found = { .position = position, .length = length };
+		};
+		found.gaveUp = forEachMatch(text, 0, end, keepMatch).gaveUp;
 		return found;
 	}
 
 	if (literal->isEmpty())
-		return { -1, 0 };
+		return {};
 
 	while (end > from)
 	{
@@ -111,12 +115,12 @@ std::pair<qsizetype, qsizetype> CTextMatcher::lastMatch(const QString& text, qsi
 			break;
 
 		if (isAcceptable(text, from + position, literal->size()))
-			return { from + position, literal->size() };
+			return { .position = from + position, .length = literal->size() };
 
 		end = from + position;
 	}
 
-	return { -1, 0 };
+	return {};
 }
 
 qsizetype CTextMatcher::indexOfLiteral(const QString& text, qsizetype from, qsizetype end) const

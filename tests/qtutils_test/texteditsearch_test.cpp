@@ -176,6 +176,37 @@ TEST_CASE("Whole words with an emoji are found past a part of a word that an emo
 	CHECK(search.countMatches(pattern, QTextDocument::FindWholeWords, QDeadlineTimer{ QDeadlineTimer::Forever }, false).total == 1);
 }
 
+TEST_CASE("A regex too complex for a line is told from one not found", "[texteditsearch][find][count]")
+{
+	const QString complexLine = QString{ 40, u'a' } + QStringLiteral("! b\n");
+	const QRegularExpression complex{ QStringLiteral("(a+)+$|b") };
+	const QDeadlineTimer noDeadline{ QDeadlineTimer::Forever };
+
+	QPlainTextEdit view;
+	CTextEditSearchInterface<QPlainTextEdit> search{ view };
+	view.setPlainText(complexLine + QStringLiteral("text"));
+	CHECK(search.find(complex, {}) == FindResult::GaveUp);
+	CHECK(search.find(QRegularExpression{ QStringLiteral("c+") }, {}) == FindResult::NotFound);
+
+	// The other lines are searched
+	view.setPlainText(complexLine + QStringLiteral("b"));
+	const MatchCount count = search.countMatches(complex, {}, noDeadline, false);
+	CHECK(count.complete());
+	CHECK(count.gaveUp);
+	CHECK(count.total == 1);
+	CHECK(search.find(complex, {}) == FindResult::Found);
+}
+
+TEST_CASE("A regex with empty matches is counted past an emoji", "[texteditsearch][count]")
+{
+	QPlainTextEdit view;
+	view.setPlainText(QStringLiteral("x 😀 x"));
+	CTextEditSearchInterface<QPlainTextEdit> search{ view };
+	const MatchCount count = search.countMatches(QRegularExpression{ QStringLiteral("x*") }, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, false);
+	CHECK(count.total == 2);
+	CHECK(!count.gaveUp);
+}
+
 // "line 0" to "line 199", with "needle" at the end of the lines given
 static QString linesWithNeedleAt(const std::vector<int>& needleLines)
 {

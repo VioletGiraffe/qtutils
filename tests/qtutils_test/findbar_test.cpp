@@ -136,6 +136,41 @@ TEST_CASE("Find counts anew after an edit of the text", "[findbar]")
 	CHECK(!window.showsLabel(QStringLiteral("Not found")));
 }
 
+TEST_CASE("Find tells a regex too complex for the text from one not found", "[findbar]")
+{
+	const UnsearchedHost window;
+	const QList<QCheckBox*> boxes = window.bar->findChildren<QCheckBox*>();
+	const auto regexBox = std::ranges::find_if(boxes, [](const QCheckBox* box) { return box->text().contains(QStringLiteral("gex")); });
+	REQUIRE(regexBox != boxes.end());
+	(*regexBox)->setChecked(true);
+	const QString complexLine = QString{ 40, u'a' } + QStringLiteral("! b\n");
+	window.setPattern(QStringLiteral("(a+)+$|b"));
+
+	const QString nothingFound = QStringLiteral("Nothing found: the regex may be too complex");
+	const QString matchesMissing = QStringLiteral("Matches may be missing: the regex may be too complex");
+	window.view->setPlainText(complexLine);
+	window.trigger(Find);
+	CHECK(window.showsLabel(matchesMissing));
+	CHECK(!window.showsLabel(QStringLiteral("?/0")));
+	window.trigger(FindNext);
+	CHECK(window.showsLabel(nothingFound));
+
+	window.view->setPlainText(complexLine + QStringLiteral("b"));
+	window.trigger(FindNext);
+	CHECK(window.showsLabel(QStringLiteral("1/1")));
+	CHECK(window.showsLabel(matchesMissing));
+
+	// Found past the complex part of a line, which the count does not get past
+	window.view->setPlainText(QString{ 40, u'a' } + QStringLiteral("! b b"));
+	QTextCursor cursor = window.view->textCursor();
+	cursor.setPosition(43);
+	window.view->setTextCursor(cursor);
+	window.trigger(FindNext);
+	CHECK(window.view->textCursor().selectionStart() == 44);
+	CHECK(window.showsLabel(matchesMissing));
+	CHECK(!window.showsLabel(nothingFound));
+}
+
 TEST_CASE("Find reports a pattern in its field that is invalid and nothing for an empty one", "[findbar]")
 {
 	const UnsearchedHost window;

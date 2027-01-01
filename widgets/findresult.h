@@ -16,7 +16,14 @@ RESTORE_COMPILER_WARNINGS
 #include <utility>
 #include <variant>
 
-enum class FindResult { NotFound, Found, FoundAfterWrapAround };
+// GaveUp: not found, but the regex search failed on a part of the content, so there may be matches.
+//   The regex is too complex for that part, or the text is not valid UTF-16.
+enum class FindResult { NotFound, Found, FoundAfterWrapAround, GaveUp };
+
+[[nodiscard]] constexpr bool isFound(FindResult result)
+{
+	return result == FindResult::Found || result == FindResult::FoundAfterWrapAround;
+}
 
 // Positions in the searched content: characters in a loaded text, bytes in binary data and in content searched in blocks
 struct MatchRange
@@ -38,6 +45,7 @@ struct MatchCount
 	int64_t stored = 0; // Matches kept for highlighting and listing: 'total' up to the cap
 	int64_t scanned = 0; // Every match starting before this position is counted
 	int64_t contentSize = 0;
+	bool gaveUp = false; // The regex search failed on a part of the content, as in FindResult::GaveUp: matches may be missing
 
 	// Until then 'total' is a lower bound
 	[[nodiscard]] bool complete() const { return scanned >= contentSize; }
@@ -61,7 +69,7 @@ struct MatchCounting
 	// The count so far, numbering the stored match that starts at selectedStart
 	[[nodiscard]] MatchCount count(int64_t contentSize, std::optional<int64_t> selectedStart) const;
 	// The stored match a find from 'from' stops at: forward, the first starting at or after it; backward, the last starting before it.
-	// nullopt unless the count reached contentSize and stored every match: the caller searches instead.
+	// nullopt unless the count reached contentSize without giving up and stored every match: the caller searches instead.
 	[[nodiscard]] std::optional<std::pair<FindResult, MatchRange>> findStored(int64_t from, bool backward, bool wrapAround, int64_t contentSize) const;
 
 	Pattern pattern;
@@ -69,11 +77,15 @@ struct MatchCounting
 	std::shared_ptr<MatchList> matches = std::make_shared<MatchList>(); // Sorted and non-overlapping
 	size_t maxStored;
 	int64_t total = 0;
-	int64_t countedUpTo = 0; // Every match starting before this position is counted
+	int64_t countedUpTo = 0; // Every match starting before this position is counted, unless the count gave up
+	bool gaveUp = false; // As in MatchCount
 };
 
 // 'rx' with the case sensitivity FindCaseSensitively sets, as QTextDocument::find() applies it
 [[nodiscard]] QRegularExpression withCaseSensitivity(QRegularExpression rx, QTextDocument::FindFlags flags);
+
+// 'position', or the one after the surrogate pair it splits: a regex search that starts inside a pair fails
+[[nodiscard]] qsizetype regexSearchStart(const QString& text, qsizetype position);
 
 // Consecutive matches of a MatchList
 struct MatchIndexRange

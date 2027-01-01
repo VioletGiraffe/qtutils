@@ -75,7 +75,8 @@ std::optional<CTextBlockSearch::Matches> CTextBlockSearch::matchesStartingIn(int
 		result.ranges.push_back({ .start = blockStart + matchBegin, .length = byteOfChar(position + length) - matchBegin });
 	};
 
-	const qsizetype nextChar = _matcher.forEachMatch(text, firstChar, endChar, addMatch);
+	const auto [nextChar, gaveUp] = _matcher.forEachMatch(text, firstChar, endChar, addMatch);
+	result.gaveUp = gaveUp;
 	result.nextFrom = blockStart + (nextChar == endChar ? rangeEnd : byteOfChar(nextChar));
 	return result;
 }
