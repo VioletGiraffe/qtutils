@@ -58,6 +58,8 @@ SOURCES += \
 	markdownwriter_test.cpp \
 	scrollbarmarks_test.cpp \
 	naturalsort_test.cpp \
+	pagedtext_test.cpp \
+	pagedtextviewer_test.cpp \
 	rowselection_test.cpp \
 	scopedapplicationlog_test.cpp \
 	textblockdecoder_test.cpp \

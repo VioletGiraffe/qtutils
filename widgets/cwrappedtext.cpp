@@ -12,7 +12,7 @@ RESTORE_COMPILER_WARNINGS
 static constexpr qsizetype columnCheckpointInterval = 4096;
 
 CWrappedText::CWrappedText(const CCharacterColumns& columns) :
-	_columns{ columns }
+	_columns{ &columns }
 {
 }
 
@@ -73,7 +73,7 @@ void CWrappedText::wrap(qsizetype maxColumns)
 	for (qsizetype i = 0; i < textLength; ++i)
 	{
 		const QChar ch = chars[i];
-		const int columns = _columns.columnsForChar(ch, i + 1 < textLength ? chars[i + 1] : QChar(), column);
+		const int columns = _columns->columnsForChar(ch, i + 1 < textLength ? chars[i + 1] : QChar(), column);
 		column += columns;
 
 		if (ch == u'\n')
@@ -165,7 +165,7 @@ qsizetype CWrappedText::offsetAtColumn(qsizetype line, qsizetype targetColumn) c
 	qsizetype column = start.column;
 	for (qsizetype offset = start.offset; offset < lineEnd; ++offset)
 	{
-		const int columns = _columns.columnsForChar(chars[offset], offset + 1 < textLength ? chars[offset + 1] : QChar(), column);
+		const int columns = _columns->columnsForChar(chars[offset], offset + 1 < textLength ? chars[offset + 1] : QChar(), column);
 		if (columns == 0)
 			continue;
 
@@ -186,7 +186,7 @@ qsizetype CWrappedText::columnOfOffset(qsizetype line, qsizetype offset) const
 	const ColumnPosition start = measuringStart(line, [offset](const ColumnPosition& position) { return position.offset <= offset; });
 	qsizetype column = start.column;
 	for (qsizetype i = start.offset; i < offset; ++i)
-		column += _columns.columnsForChar(chars[i], i + 1 < textLength ? chars[i + 1] : QChar(), column);
+		column += _columns->columnsForChar(chars[i], i + 1 < textLength ? chars[i + 1] : QChar(), column);
 
 	return column;
 }

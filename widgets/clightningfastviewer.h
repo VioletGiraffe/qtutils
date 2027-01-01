@@ -2,9 +2,11 @@
 
 #include "ccharactercolumns.h"
 #include "clightningfastviewer_glyphs.h"
+#include "cpagedtext.h"
 #include "cscrollbarmarks.h"
-#include "cwrappedtext.h"
 #include "findresult.h"
+#include "text/ctextblockdecoder.h"
+#include "text/ctextmatcher.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QAbstractScrollArea>
@@ -49,10 +51,13 @@ public:
 	// Released by the next setData() or setText(), or with the widget; each waits for a read by a search in progress
 	void setData(std::shared_ptr<const CByteSource> bytes);
 	void setText(const QString& text);
+	// Shows a text of any size that is read as it is shown, copied or searched, as setData() does it. The vertical scroll bar then follows the bytes instead of the lines.
+	// Without word wrap, a view of lines of tens of KB takes many pages, which are read at once: about 70, or 20 MB, for a large text on a single line.
+	void setText(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder);
 	void setWordWrap(bool enabled);
 	void setTabWidth(int columns);
 
-	// Hex mode searches in the background:
+	// Hex mode and a text given as a CByteSource are searched in the background:
 	//   find() returns Searching, unless a complete count of the pattern holds the answer; continueFind() then has the result once it is there.
 	//   countMatches() ignores its deadline and returns at once with what was counted by then. It doesn't go on while a find is in progress.
 	[[nodiscard]] bool searchesInBackground() const;
@@ -77,7 +82,7 @@ public:
 	[[nodiscard]] std::shared_ptr<const MatchList> countedMatches() const;
 	// Tests lower it from maxStoredMatches; a count started before the call keeps the previous cap
 	void setMaxStoredMatches(size_t maxMatches);
-	// The location is the line number in text mode and the offset in hex mode. A text mode excerpt stays within the match's line.
+	// The location is the line number, or the offset in hex mode and in a text given as a CByteSource. A text mode excerpt stays within the match's line.
 	[[nodiscard]] MatchDescription describeMatch(MatchRange match, qsizetype contextLength) const;
 	// Makes 'match' the current match, as find() stopping at it does
 	void selectMatch(MatchRange match);
@@ -104,12 +109,14 @@ protected:
 	void timerEvent(QTimerEvent* event) override;
 	bool event(QEvent* event) override;
 	void contextMenuEvent(QContextMenuEvent* event) override;
+	void wheelEvent(QWheelEvent* event) override;
+	void scrollContentsBy(int dx, int dy) override;
 
 private:
 	enum class Mode { Hex, Text };
 	enum class Region { Offset, Hex, Ascii, None };
 
-	// Both ends are character indices in text mode and byte indices in hex mode. Without an anchor there is no selection, only a cursor.
+	// Both ends are positions of _text in text mode and byte indices in hex mode. Without an anchor there is no selection, only a cursor.
 	struct Selection
 	{
 		qsizetype cursor = -1; // Moving end, and the cell the cursor block paints on; -1 until placed
@@ -147,16 +154,21 @@ private:
 	};
 
 	// Common methods
+	// Of a paged text, the ones loaded. A line of it is only valid until more text is loaded or the view scrolls: see CPagedText.
 	[[nodiscard]] qsizetype totalLines() const;
 	[[nodiscard]] int visibleLines() const;
+	// Outside the lines of a paged text if the top of the view is not loaded
 	[[nodiscard]] qsizetype firstVisibleLine() const;
 	// As near as the scroll bar's range and steps allow
 	void scrollToFirstLine(qsizetype line);
+	void scrollByLines(int lines);
 	// Viewport x of content column 0. The line label column keeps its place while the content scrolls under it.
 	[[nodiscard]] int contentOriginX() const;
 	// Viewport width left for content once the line label column has taken its share. Zero where the column fills the viewport.
 	[[nodiscard]] int visibleContentWidth() const;
 	void updateLayoutAndScrollBars();
+	void updateScrollBarByLines();
+	void updateHorizontalScrollBar();
 	// The visual line; negative when a text line index is not built or does not cover the offset
 	[[nodiscard]] qsizetype lineOfOffset(qsizetype offset) const;
 	void ensureVisible(qsizetype offset);
@@ -192,6 +204,8 @@ private:
 	void endDrag();
 	void updateCursorShape(const QPoint& pos);
 	void moveCursorTo(qsizetype offset);
+	// The last byte, or the start of the last character
+	[[nodiscard]] qsizetype lastCellOffset();
 	void updateFontMetrics();
 	// Around the match's part of every line in [firstLine, lastLine), in both columns in hex mode
 	void drawCurrentMatchFrame(QPainter& painter, MatchRange match, qsizetype firstLine, qsizetype lastLine);
@@ -205,12 +219,13 @@ private:
 	[[nodiscard]] std::optional<MatchRange> markedMatch() const;
 	void setCurrentMatch(qsizetype start, qsizetype length);
 	[[nodiscard]] qsizetype searchStartOffset(bool backward, qsizetype haystackSize) const;
+	[[nodiscard]] std::unique_ptr<CBackgroundTextSearch> createBackgroundSearch(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars);
 	FindResult startBackgroundFind(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags options, bool wrapAround);
 	MatchCount continueBackgroundCount(MatchCounting& counting);
 	// Repaints if the count has stored more matches than storedBefore and they are highlighted
 	void updateIfMoreMatchesShown(const MatchCounting& counting, size_t storedBefore);
 
-	// Characters in text mode, bytes in hex mode
+	// Characters in a text held whole, otherwise bytes
 	[[nodiscard]] qsizetype contentSize() const;
 	// Makes the match that searchFrom() finds from the cursor the current one; see matchWithWrapAround()
 	template <typename SearchFrom>
@@ -280,6 +295,16 @@ private:
 
 	void rebuildLineIndexIfNeeded();
 
+	// Paged text methods. Between events, the text in view is loaded, unless it cannot be read.
+	// Every function that loads another part ends with the text in view loaded: it either scrolls there or calls loadVisibleText().
+	void updatePagedScrollBar();
+	void onScrollBarAction(int action);
+	[[nodiscard]] int scrollBarValueOf(int64_t topPosition) const;
+	void setTopPosition(int64_t position);
+	void loadVisibleText();
+	// Loads the line at the position and this many on either side of it. False if they cannot be read, or there are none yet. Always true for a text held whole.
+	[[nodiscard]] bool loadTextAround(int64_t position, int lines);
+
 private:
 	Mode _mode = Mode::Hex;
 
@@ -296,8 +321,16 @@ private:
 
 	// Text mode data
 	CCharacterColumns _characterColumns;
-	CWrappedText _wrappedText;
+	CPagedText _text; // Empty in hex mode
 	bool _wordWrap = true;
+
+	// Paged text data
+	int64_t _topPosition = 0; // In the first line in view
+	int64_t _lastTopPosition = 0; // The first line in view when scrolled to the end
+	int64_t _bytesPerScrollStep = 1;
+	bool _visibleTextLoaded = false;
+	bool _settingScrollRange = false; // The scroll bar's value is not the user's
+	int _wheelDelta = 0; // The part of a line that the wheel was turned
 
 	// Common display data
 	int _lineHeight = 0;
@@ -310,7 +343,7 @@ private:
 	QFontMetrics _fontMetrics;
 	QFont _paintFont; // font() with letter spacing that makes every character exactly _charWidth wide
 	Selection _selection;
-	std::unique_ptr<CBackgroundTextSearch> _backgroundSearch; // Of _bytes; null in text mode and before any content is set. Its thread posts events to this widget.
+	std::unique_ptr<CBackgroundTextSearch> _backgroundSearch; // Of _bytes or a paged text; null for a text held whole and before any content is set. Its thread posts events to this widget.
 	std::function<void ()> _onBackgroundSearchAdvanced;
 	std::optional<MatchCounting> _matchCounting; // Of the last pattern countMatches() was given, until the content changes
 	std::optional<MatchRange> _currentMatch; // The last find() result; currentMatch() drops it once the cursor moves off

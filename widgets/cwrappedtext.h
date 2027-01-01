@@ -70,7 +70,7 @@ private:
 	[[nodiscard]] ColumnPosition measuringStart(qsizetype line, IsReached isReached) const;
 
 private:
-	const CCharacterColumns& _columns;
+	const CCharacterColumns* _columns;
 	QString _text;
 	qsizetype _logicalLineCount = 0;
 	// Visual line starts, with a trailing sentinel equal to _text.size(): line i spans [_lineOffsets[i], _lineOffsets[i + 1]).
