@@ -15,6 +15,7 @@ RESTORE_COMPILER_WARNINGS
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <random>
 #include <utility>
 #include <vector>
@@ -41,6 +42,28 @@ QString decoded(const CTextBlockDecoder& decoder, QByteArrayView bytes)
 QString replacements(qsizetype count)
 {
 	return QString{ count, QChar{ QChar::ReplacementCharacter } };
+}
+
+// As in the Chinese, Japanese and Korean encodings: the lead bytes' values, and some of ASCII, are valid second bytes too
+CTextBlockDecoder doubleByteDecoder()
+{
+	const auto table = std::make_shared<CTextBlockDecoder::DoubleByteTable>();
+	for (size_t byte = 0; byte < 256; ++byte)
+	{
+		const bool lead = byte > 0x80 && byte < 0xFF;
+		table->singleBytes[byte] = byte < 0x80 ? static_cast<char16_t>(byte) : char16_t{ QChar::ReplacementCharacter };
+		if (!lead)
+			continue;
+
+		std::vector<char16_t>& characters = table->afterLeadByte[byte];
+		characters.assign(256, QChar::ReplacementCharacter);
+		for (size_t second = 'a'; second < 0xFF; ++second)
+		{
+			if (second != 0x7F)
+				characters[second] = static_cast<char16_t>(0x4E00 + (byte - 0x81) * 158 + (second - 'a'));
+		}
+	}
+	return CTextBlockDecoder{ table };
 }
 
 // Values that start, continue and break characters in every encoding
@@ -77,6 +100,27 @@ TEST_CASE("Block decoder reads every byte through the table of an 8-bit encoding
 	CHECK(decoded(CTextBlockDecoder{ table }, "a\xCF") == QStringLiteral("aП"));
 }
 
+TEST_CASE("Block decoder reads one and two byte characters of a double-byte encoding", "[textblockdecoder]")
+{
+	const CTextBlockDecoder decoder = doubleByteDecoder();
+	CHECK(decoded(decoder, "a\x81" "ab\x82\x81") == QStringLiteral("a") + QChar{ 0x4E00 } + u'b' + QChar{ 0x4E00 + 158 + 0x81 - 'a' });
+	// A lead byte before what is no second byte, and one cut short
+	CHECK(decoded(decoder, "\x81\n\x81") == replacements(1) + u'\n' + replacements(1));
+}
+
+TEST_CASE("Block decoder finds a boundary after a long run of lead byte values", "[textblockdecoder]")
+{
+	const CTextBlockDecoder decoder = doubleByteDecoder();
+	const qsizetype context = decoder.boundaryContext();
+	// The characters start at odd positions, so an even one is inside a character
+	const QByteArray bytes = 'a' + QByteArray{ 2 * context, '\x90' };
+	for (const qsizetype position : { qsizetype{ 1 }, qsizetype{ 2 }, context - 1, context, context + 1 })
+	{
+		INFO(position);
+		CHECK(decoder.boundaryAtOrAfter(bytes, position) == position + (position % 2 == 0 ? 1 : 0));
+	}
+}
+
 TEST_CASE("Block decoder replaces malformed bytes one by one", "[textblockdecoder]")
 {
 	const CTextBlockDecoder utf8{ Unicode::Utf8 };
@@ -101,7 +145,7 @@ TEST_CASE("Block decoder replaces malformed bytes one by one", "[textblockdecode
 TEST_CASE("Block decoder gives the same characters wherever the text is split", "[textblockdecoder]")
 {
 	std::mt19937 random{ 1 };
-	std::vector<CTextBlockDecoder> decoders{ CTextBlockDecoder::latin1() };
+	std::vector<CTextBlockDecoder> decoders{ CTextBlockDecoder::latin1(), doubleByteDecoder() };
 	for (const auto& encoding : unicodeEncodings)
 		decoders.emplace_back(encoding.first);
 
@@ -124,9 +168,9 @@ TEST_CASE("Block decoder gives the same characters wherever the text is split", 
 			for (qsizetype position = 0; position <= size; ++position)
 			{
 				// As little as boundaryAtOrAfter() may be given
-				constexpr qsizetype context = CTextBlockDecoder::maxCharBytes;
-				const qsizetype blockStart = std::max<qsizetype>(position - context, 0) / context * context;
-				const qsizetype blockEnd = std::min(position + context, size);
+				constexpr qsizetype charBytes = CTextBlockDecoder::maxCharBytes;
+				const qsizetype blockStart = std::max<qsizetype>(position - decoder.boundaryContext(), 0) / charBytes * charBytes;
+				const qsizetype blockEnd = std::min(position + charBytes, size);
 				const qsizetype boundary = blockStart + decoder.boundaryAtOrAfter(QByteArrayView{ bytes }.sliced(blockStart, blockEnd - blockStart), position - blockStart);
 
 				INFO("Decoder " << decoderIndex << ", size " << size << ", position " << position << ", bytes " << bytes.toHex(' '));

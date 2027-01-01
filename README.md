@@ -110,8 +110,8 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 | `qtcore_helpers/xdgkeyfile.hpp` | Reads the key files of freedesktop.org's Desktop Entry Specification (desktop entries, `mimeapps.list`, thumbnailer entries) into groups of raw values; unescapes string, list and localized values. |
 | `std_helpers/qt_container_helpers.hpp` | Copying/moving conversion from Qt containers to `std::vector`, typed conversion, and conversion from simple standard containers to Qt containers. |
 | `text/cbackgroundtextsearch.h` | Finds and counts matches in a `CByteSource` on a thread of its own, with a callback for when there are results to take. |
-| `text/cbytesource.h` | `CByteSource`: interface to content read a part at a time, such as a file too large to load. `CByteArraySource`: loaded content. |
-| `text/ctextblockdecoder.h` | Decodes any part of a UTF-8, UTF-16, UTF-32 or 8-bit text on its own, finds the character boundaries around a position, and maps characters back to their bytes. |
+| `text/cbytesource.h` | `CByteSource`: interface to content read a part at a time, such as a file too large to load. `CByteArraySource`: loaded content. `COffsetByteSource`: another source without its first bytes. |
+| `text/ctextblockdecoder.h` | Decodes any part of a UTF-8, UTF-16, UTF-32, 8-bit or double-byte text on its own, finds the character boundaries around a position, and maps characters back to their bytes. |
 | `text/ctextblocksearch.h` | Searches a `CByteSource` with a `CTextMatcher` a range at a time, so that memory use doesn't depend on the content's size. |
 | `text/ctextmatcher.h` | Finds the matches of a literal or a regex in a text, forward or backward, with the case and whole-word options of `QTextDocument::FindFlags`. |
 | `text/markdownimport.h` | Markdown into a `QTextDocument` without losing the text after an unclosed HTML tag, which Qt's import drops |

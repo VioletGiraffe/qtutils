@@ -34,11 +34,11 @@ std::optional<CTextBlockSearch::Matches> CTextBlockSearch::matchesStartingIn(int
 	assert_and_return_r(from >= 0 && from <= to && to <= contentSize, std::nullopt);
 
 	// The decoder needs the bytes around a position to find the character boundary there, in a block that starts at a multiple of its maxCharBytes
-	constexpr int64_t boundaryContext = CTextBlockDecoder::maxCharBytes;
+	constexpr int64_t charBytes = CTextBlockDecoder::maxCharBytes;
 	const int64_t textFrom = std::max<int64_t>(from - marginSize(), 0);
 	const int64_t textTo = std::min(to + marginSize(), contentSize);
-	const int64_t blockStart = std::max<int64_t>(textFrom - boundaryContext, 0) / boundaryContext * boundaryContext;
-	const int64_t blockEnd = std::min(textTo + boundaryContext, contentSize);
+	const int64_t blockStart = std::max<int64_t>(textFrom - _decoder.boundaryContext(), 0) / charBytes * charBytes;
+	const int64_t blockEnd = std::min(textTo + charBytes, contentSize);
 
 	const std::optional<QByteArray> block = _source.read(blockStart, blockEnd - blockStart);
 	if (!block)

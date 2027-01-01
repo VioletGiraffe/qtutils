@@ -7,6 +7,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -34,4 +35,18 @@ public:
 
 private:
 	const QByteArray _bytes;
+};
+
+// Another source without its first bytes, such as a byte order mark
+class COffsetByteSource final : public CByteSource
+{
+public:
+	COffsetByteSource(std::shared_ptr<const CByteSource> source, int64_t start) : _source{ std::move(source) }, _start{ start } {}
+
+	[[nodiscard]] int64_t size() const override { return _source->size() - _start; }
+	[[nodiscard]] std::optional<QByteArray> read(int64_t offset, int64_t count) const override { return _source->read(_start + offset, count); }
+
+private:
+	const std::shared_ptr<const CByteSource> _source;
+	const int64_t _start;
 };

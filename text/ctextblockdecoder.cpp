@@ -11,8 +11,14 @@ RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 
 using Unicode = CTextBlockDecoder::Unicode;
+using DoubleByteTable = CTextBlockDecoder::DoubleByteTable;
+
+// A second byte can have the value of a lead byte too, so a boundary can depend on all the bytes back to the nearest one that is no lead byte.
+// A line break is one, and few lines of text are longer than this.
+static constexpr qsizetype doubleByteBoundaryContext = 16 * 1024;
 
 namespace {
 
@@ -78,6 +84,18 @@ struct DecodedChar
 	return static_cast<char16_t>(bigEndian ? bytes[0] << 8 | bytes[1] : bytes[1] << 8 | bytes[0]);
 }
 
+// A lead byte without a valid second byte is malformed, and the byte after it is read on its own
+[[nodiscard]] DecodedChar doubleByteCharAt(const DoubleByteTable& table, const uint8_t* bytes, qsizetype available)
+{
+	const std::vector<char16_t>& afterLeadByte = table.afterLeadByte[bytes[0]];
+	if (!afterLeadByte.empty() && available > 1)
+	{
+		if (const char16_t ch = afterLeadByte[bytes[1]]; ch != QChar::ReplacementCharacter)
+			return { ch, 2 };
+	}
+	return { table.singleBytes[bytes[0]], 1 };
+}
+
 [[nodiscard]] const uint8_t* unsignedBytes(QByteArrayView bytes)
 {
 	return reinterpret_cast<const uint8_t*>(bytes.data());
@@ -123,6 +141,20 @@ template <typename CharAt>
 	return position;
 }
 
+[[nodiscard]] qsizetype doubleByteBoundaryAtOrAfter(const DoubleByteTable& table, QByteArrayView bytes, qsizetype position)
+{
+	const uint8_t* const data = unsignedBytes(bytes);
+	// A byte that is no lead byte ends a character, so the one after it starts one
+	const qsizetype searchEnd = std::max<qsizetype>(position - doubleByteBoundaryContext, 0);
+	qsizetype boundary = position;
+	while (boundary > searchEnd && !table.afterLeadByte[data[boundary - 1]].empty())
+		--boundary;
+
+	while (boundary < position)
+		boundary += doubleByteCharAt(table, data + boundary, bytes.size() - boundary).byteLength;
+	return boundary;
+}
+
 // An odd last byte and a lone surrogate are malformed characters
 [[nodiscard]] char16_t* decodeUtf16(QByteArrayView bytes, char16_t* out, bool bigEndian)
 {
@@ -159,6 +191,10 @@ CTextBlockDecoder::CTextBlockDecoder(const ByteTable& byteTable) : _encoding{ by
 {
 }
 
+CTextBlockDecoder::CTextBlockDecoder(std::shared_ptr<const DoubleByteTable> doubleByteTable) : _encoding{ std::move(doubleByteTable) }
+{
+}
+
 CTextBlockDecoder CTextBlockDecoder::latin1()
 {
 	ByteTable byteTable;
@@ -171,12 +207,14 @@ qsizetype CTextBlockDecoder::boundaryAtOrAfter(QByteArrayView bytes, qsizetype p
 {
 	assert_debug_only(position >= 0 && position <= bytes.size());
 
-	const Unicode* const unicode = std::get_if<Unicode>(&_encoding);
-	if (!unicode)
+	if (std::holds_alternative<ByteTable>(_encoding))
 		return position;
+	if (const auto* const doubleByteTable = std::get_if<std::shared_ptr<const DoubleByteTable>>(&_encoding))
+		return doubleByteBoundaryAtOrAfter(**doubleByteTable, bytes, position);
 
+	const Unicode unicode = std::get<Unicode>(_encoding);
 	const uint8_t* const data = unsignedBytes(bytes);
-	switch (*unicode)
+	switch (unicode)
 	{
 	case Unicode::Utf8:
 		// Inside a character only if the nearest byte before that can start one starts one that reaches past the position
@@ -191,8 +229,8 @@ qsizetype CTextBlockDecoder::boundaryAtOrAfter(QByteArrayView bytes, qsizetype p
 	{
 		const qsizetype unitStart = position + position % 2;
 		const bool splitsPair = unitStart >= 2 && unitStart + 2 <= bytes.size()
-			&& QChar::isHighSurrogate(utf16UnitAt(data + unitStart - 2, isBigEndian(*unicode)))
-			&& QChar::isLowSurrogate(utf16UnitAt(data + unitStart, isBigEndian(*unicode)));
+			&& QChar::isHighSurrogate(utf16UnitAt(data + unitStart - 2, isBigEndian(unicode)))
+			&& QChar::isLowSurrogate(utf16UnitAt(data + unitStart, isBigEndian(unicode)));
 		return std::min(unitStart + (splitsPair ? 2 : 0), bytes.size());
 	}
 	case Unicode::Utf32LE:
@@ -200,6 +238,11 @@ qsizetype CTextBlockDecoder::boundaryAtOrAfter(QByteArrayView bytes, qsizetype p
 		return std::min((position + 3) / 4 * 4, bytes.size());
 	}
 	assert_and_return_unconditional_r("Unknown encoding", position);
+}
+
+qsizetype CTextBlockDecoder::boundaryContext() const
+{
+	return std::holds_alternative<std::shared_ptr<const DoubleByteTable>>(_encoding) ? doubleByteBoundaryContext : maxCharBytes;
 }
 
 void CTextBlockDecoder::appendDecoded(QByteArrayView bytes, QString& text) const
@@ -212,6 +255,8 @@ void CTextBlockDecoder::appendDecoded(QByteArrayView bytes, QString& text) const
 	const char16_t* const end = [&] {
 		if (const ByteTable* const byteTable = std::get_if<ByteTable>(&_encoding))
 			return std::transform(bytes.begin(), bytes.end(), out, [byteTable](char byte) { return (*byteTable)[static_cast<uint8_t>(byte)]; });
+		if (const auto* const doubleByteTable = std::get_if<std::shared_ptr<const DoubleByteTable>>(&_encoding))
+			return decodeChars(bytes, out, [&table = **doubleByteTable](const uint8_t* data, qsizetype available) { return doubleByteCharAt(table, data, available); });
 
 		const Unicode encoding = std::get<Unicode>(_encoding);
 		if (encoding == Unicode::Utf8)
@@ -226,12 +271,15 @@ void CTextBlockDecoder::appendDecoded(QByteArrayView bytes, QString& text) const
 
 qsizetype CTextBlockDecoder::byteLength(QByteArrayView bytes, qsizetype charCount) const
 {
-	const Unicode* const unicode = std::get_if<Unicode>(&_encoding);
-	if (!unicode)
+	if (std::holds_alternative<ByteTable>(_encoding))
 		return std::min(charCount, bytes.size());
-	if (*unicode == Unicode::Utf8)
+	if (const auto* const doubleByteTable = std::get_if<std::shared_ptr<const DoubleByteTable>>(&_encoding))
+		return byteLengthOfChars(bytes, charCount, [&table = **doubleByteTable](const uint8_t* data, qsizetype available) { return doubleByteCharAt(table, data, available); });
+
+	const Unicode encoding = std::get<Unicode>(_encoding);
+	if (encoding == Unicode::Utf8)
 		return byteLengthOfChars(bytes, charCount, utf8CharAt);
-	if (*unicode == Unicode::Utf16LE || *unicode == Unicode::Utf16BE)
+	if (encoding == Unicode::Utf16LE || encoding == Unicode::Utf16BE)
 		return std::min(charCount * 2, bytes.size());
-	return byteLengthOfChars(bytes, charCount, [bigEndian = isBigEndian(*unicode)](const uint8_t* data, qsizetype available) { return utf32CharAt(data, available, bigEndian); });
+	return byteLengthOfChars(bytes, charCount, [bigEndian = isBigEndian(encoding)](const uint8_t* data, qsizetype available) { return utf32CharAt(data, available, bigEndian); });
 }
