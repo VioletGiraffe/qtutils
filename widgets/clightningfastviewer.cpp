@@ -17,6 +17,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QMenu>
+#include <QMetaObject>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
@@ -200,7 +201,12 @@ void CLightningFastViewerWidget::setData(const QByteArray& bytes)
 void CLightningFastViewerWidget::setData(std::shared_ptr<const CByteSource> bytes)
 {
 	_mode = Mode::Hex;
-	_backgroundSearch = std::make_unique<CBackgroundTextSearch>(bytes, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii);
+	_backgroundSearch = std::make_unique<CBackgroundTextSearch>(bytes, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, [this] { // Runs on the search's thread
+		QMetaObject::invokeMethod(this, [this] {
+			if (_onBackgroundSearchAdvanced)
+				_onBackgroundSearchAdvanced();
+		}, Qt::QueuedConnection);
+	});
 	_bytes = std::move(bytes);
 	_text.clear();
 	_logicalLineCount = 0;
@@ -1674,6 +1680,11 @@ void CLightningFastViewerWidget::stopFind()
 {
 	if (_backgroundSearch)
 		_backgroundSearch->stopFind();
+}
+
+void CLightningFastViewerWidget::setOnBackgroundSearchAdvanced(std::function<void ()> onAdvanced)
+{
+	_onBackgroundSearchAdvanced = std::move(onAdvanced);
 }
 
 MatchCount CLightningFastViewerWidget::countMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)

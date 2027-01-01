@@ -21,11 +21,13 @@ static constexpr int64_t blockSize = 1024 * 1024;
 // Ends a step early, to bound the memory of its matches
 static constexpr size_t maxStepMatches = 1'000'000;
 
-CBackgroundTextSearch::CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars) :
+CBackgroundTextSearch::CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars, std::function<void ()> onStepFinished) :
 	_source{ std::move(source) },
 	_decoder{ decoder },
-	_wordChars{ wordChars }
+	_wordChars{ wordChars },
+	_onStepFinished{ std::move(onStepFinished) }
 {
+	assert_r(_onStepFinished);
 }
 
 CBackgroundTextSearch::~CBackgroundTextSearch() = default;
@@ -41,7 +43,8 @@ void CBackgroundTextSearch::startFind(const MatchCounting::Pattern& pattern, QTe
 	_count.reset();
 	_find = Find{ .pattern = pattern, .flags = flags, .from = from, .wrapAround = wrapAround, .search = searchFor(pattern, flags), .position = from };
 	_find->end = _find->backward() ? 0 : _source->size();
-	(void)startFindStep(); // continueFind() handles having nothing to search
+	if (!startFindStep())
+		_onStepFinished(); // Nothing to search: continueFind() has the result
 }
 
 CBackgroundTextSearch::FindOutcome CBackgroundTextSearch::continueFind()
@@ -129,7 +132,7 @@ void CBackgroundTextSearch::continueCount(MatchCounting& counting)
 	_step.emplace("Text search");
 	_step->start([search = _count->search, from = _count->from, end = _source->size()](const std::atomic<bool>& cancelled) {
 		return std::optional{ searchForward(*search, from, end, false, cancelled) };
-	});
+	}, _onStepFinished);
 }
 
 std::shared_ptr<const CTextBlockSearch> CBackgroundTextSearch::searchFor(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags flags) const
@@ -155,7 +158,7 @@ bool CBackgroundTextSearch::startFindStep()
 	_step.emplace("Text search");
 	_step->start([search = find.search, from = find.position, end = find.end, backward](const std::atomic<bool>& cancelled) {
 		return std::optional{ backward ? searchBackward(*search, from, end, cancelled) : searchForward(*search, from, end, true, cancelled) };
-	});
+	}, _onStepFinished);
 	return true;
 }
 

@@ -39,7 +39,7 @@ class QToolButton;
 //   Once the count is complete, the list button opens the counted matches, numbered as the count numbers them; see CFindMatchesPopup.
 //   While the list is open, the bar takes up its place in the host's layout, so the content shrinks to what the list leaves uncovered.
 //   In a host too short for that, the list covers some of the content.
-//   A SearchInterface may search in the background: the bar then polls it for the result, with the same notice and Esc as a long count.
+//   A SearchInterface may search in the background: the bar then waits for its results, with the same notice and Esc as a long count.
 //   The host must add findActions() to a visible widget of its window, e.g. a menu: shortcuts on the hidden bar never fire.
 //   Hidden until any of its actions; only Find moves the focus into it. Enter searches forward, Shift+Enter backward.
 //   While visible, the bar takes Esc from its window's shortcuts: Esc stops a search or a count in progress, and otherwise hides the bar. Find or the next search resumes a stopped count.
@@ -71,13 +71,16 @@ public:
 		// Makes the match the current one, as a search stopping at it does
 		virtual void selectMatch(MatchRange match) = 0;
 
-		// True: countMatches() returns at once with what was counted by then, whatever its deadline, and find() may return Searching
+		// True: countMatches() returns at once with what was counted by then, whatever its deadline, and find() may return Searching.
+		// Requires setOnBackgroundSearchAdvanced() to be implemented.
 		[[nodiscard]] virtual bool searchesInBackground() const { return false; }
 		// After find() returned Searching: its result, or Searching again
 		virtual FindResult continueFind() { return FindResult::NotFound; }
 		// The part of the content searched by then, from 0 to 1
 		[[nodiscard]] virtual double findProgress() const { return 0.0; }
 		virtual void stopFind() {}
+		// onAdvanced: to be called from the event loop each time continueFind() or countMatches() has more to return than before. An extra call is harmless.
+		virtual void setOnBackgroundSearchAdvanced(std::function<void ()> /*onAdvanced*/) {}
 
 		// Selects a match the user picked in the content, such as by its scroll bar mark, and reports that
 		void pickMatch(MatchRange match);
@@ -123,9 +126,11 @@ private:
 	void findMatch(bool backward);
 	// Shows the result of a search and starts counting the matches, or waits for a result that is not there yet
 	void handleFindResult(FindResult result, bool backward);
+	// The next step of the search or the count in progress, if any
+	void continueSearch();
 	// Checks on the search in progress
 	void continueFind();
-	// Counts on the matches of the pattern and options in the bar, highlighting them if Highlight all is on; the timer counts on while there are more
+	// Counts on the matches of the pattern and options in the bar, highlighting them if Highlight all is on; continueSearch() counts on while there are more
 	void updateMatchCount();
 	// One step of updateMatchCount(), until the deadline
 	void continueMatchCount(QDeadlineTimer deadline);

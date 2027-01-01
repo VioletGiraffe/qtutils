@@ -16,6 +16,7 @@ RESTORE_COMPILER_WARNINGS
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -23,13 +24,15 @@ RESTORE_COMPILER_WARNINGS
 class CByteSource;
 class CTextBlockSearch;
 
-// Finds and counts matches in content read in blocks, on a thread of its own, for a UI that polls it. Positions are byte offsets. Call from one thread only.
-//   The thread runs for one step at a time, a fraction of a second at most. A polling call takes the finished step's result and starts the next step.
+// Finds and counts matches in content read in blocks, on a thread of its own, for a UI that takes the results. Positions are byte offsets. Call from one thread only.
+//   The thread runs for one step at a time, a fraction of a second at most. continueFind() and continueCount() take the finished step's result and start the next step.
 //   Starting and stopping a find, counting another pattern and destruction wait for the block being read or searched.
 class CBackgroundTextSearch
 {
 public:
-	CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars);
+	// onStepFinished: called each time continueFind() or continueCount() has more to take, or the step of a dropped search has ended.
+	//   Runs on the search's thread or within a call to this class, and must only notify the UI: see CBackgroundTask::start().
+	CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars, std::function<void ()> onStepFinished);
 	~CBackgroundTextSearch();
 
 	// Starts a find for the match nearest to 'from': forward, the first starting at or after it; backward, the last starting before it.
@@ -98,6 +101,7 @@ private:
 	const std::shared_ptr<const CByteSource> _source;
 	const CTextBlockDecoder _decoder;
 	const CTextMatcher::WordChars _wordChars;
+	const std::function<void ()> _onStepFinished;
 
 	std::optional<Find> _find;
 	std::optional<Count> _count; // The last step of a count, running or not taken yet; empty while _find has a value

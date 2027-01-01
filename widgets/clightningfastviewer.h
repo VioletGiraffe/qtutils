@@ -17,6 +17,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -60,6 +61,8 @@ public:
 	// The part of the content searched, from 0 to 1
 	[[nodiscard]] double findProgress() const;
 	void stopFind();
+	// onAdvanced: called from the event loop each time continueFind() or countMatches() has more to return than before. Also after a search was stopped or dropped.
+	void setOnBackgroundSearchAdvanced(std::function<void ()> onAdvanced);
 
 	// A match becomes the current match: highlighted apart from the selection, with the cursor at its start.
 	// NotFound leaves the view as it was. wrapAround: a miss continues from the far end.
@@ -339,7 +342,8 @@ private:
 	QFontMetrics _fontMetrics;
 	QFont _paintFont; // font() with letter spacing that makes every character exactly _charWidth wide
 	Selection _selection;
-	std::unique_ptr<CBackgroundTextSearch> _backgroundSearch; // Of _bytes; null in text mode and before any content is set
+	std::unique_ptr<CBackgroundTextSearch> _backgroundSearch; // Of _bytes; null in text mode and before any content is set. Its thread posts events to this widget.
+	std::function<void ()> _onBackgroundSearchAdvanced;
 	std::optional<MatchCounting> _matchCounting; // Of the last pattern countMatches() was given, until the content changes
 	std::optional<MatchRange> _currentMatch; // The last find() result; currentMatch() drops it once the cursor moves off
 	bool _currentMatchMarked = false;

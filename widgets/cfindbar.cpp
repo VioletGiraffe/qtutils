@@ -31,8 +31,8 @@ RESTORE_COMPILER_WARNINGS
 
 static constexpr QMargins barMargins{ 8, 4, 8, 4 };
 static constexpr std::chrono::milliseconds countStepBudget{ 150 }; // The longest a count holds up the window's events
-static constexpr std::chrono::milliseconds backgroundPollInterval{ 30 };
 static constexpr std::chrono::milliseconds progressDelay{ 500 }; // A shorter search or count finishes without showing its progress
+static constexpr std::chrono::milliseconds backgroundProgressInterval{ 200 }; // Only for showing the progress while a step takes long, e.g. reading from a slow drive: the bar is notified when a step ends
 
 static QString readFailedMessage()
 {
@@ -138,12 +138,7 @@ CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 	connect(_patternBox, &QComboBox::editTextChanged, this, &CFindBar::clearStatus);
 
 	_searchTimer = new QTimer{ this };
-	connect(_searchTimer, &QTimer::timeout, this, [this] {
-		if (_pendingFind)
-			continueFind();
-		else
-			continueMatchCount(QDeadlineTimer{ countStepBudget });
-	});
+	connect(_searchTimer, &QTimer::timeout, this, &CFindBar::continueSearch);
 
 	hide();
 }
@@ -163,6 +158,7 @@ void CFindBar::setSearchInterface(std::unique_ptr<SearchInterface> searchInterfa
 			else
 				showMatchCount(countMatchesUntil(QDeadlineTimer{})); // Numbers the picked match
 		});
+		_searchInterface->setOnBackgroundSearchAdvanced([this] { continueSearch(); });
 	}
 }
 
@@ -343,6 +339,17 @@ void CFindBar::handleFindResult(FindResult result, bool backward)
 	}
 
 	updateMatchCount();
+}
+
+void CFindBar::continueSearch()
+{
+	if (!_searchTimer->isActive()) // A step in the background can end after stopSearch()
+		return;
+
+	if (_pendingFind)
+		continueFind();
+	else
+		continueMatchCount(QDeadlineTimer{ countStepBudget });
 }
 
 void CFindBar::continueFind()
@@ -530,7 +537,7 @@ void CFindBar::showMatchCount(const MatchCount& count)
 
 void CFindBar::updateMatchCount()
 {
-	// The first step does the least work, so the found match is shown without waiting: the timer does the rest
+	// The first step does the least work, so the found match is shown without waiting: continueSearch() does the rest
 	continueMatchCount(QDeadlineTimer{});
 }
 
@@ -571,7 +578,7 @@ void CFindBar::continueMatchCount(QDeadlineTimer deadline)
 void CFindBar::startSearchTimer()
 {
 	// Each step returns to the event loop, which handles the window's events before the next one: a zero timer waits for them
-	_searchTimer->start(_searchInterface->searchesInBackground() ? backgroundPollInterval : std::chrono::milliseconds{ 0 });
+	_searchTimer->start(_searchInterface->searchesInBackground() ? backgroundProgressInterval : std::chrono::milliseconds{ 0 });
 	_searchElapsed.start();
 }
 

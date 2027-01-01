@@ -686,8 +686,11 @@ CLightningFastViewerSearchInterface::CLightningFastViewerSearchInterface(CLightn
 
 CLightningFastViewerSearchInterface::~CLightningFastViewerSearchInterface()
 {
-	if (_viewer)
-		_viewer->setMatchMarkInteraction({});
+	if (!_viewer)
+		return;
+
+	_viewer->setMatchMarkInteraction({});
+	_viewer->setOnBackgroundSearchAdvanced({});
 }
 
 FindResult CLightningFastViewerSearchInterface::find(const QString& pattern, QTextDocument::FindFlags flags)
@@ -750,4 +753,9 @@ double CLightningFastViewerSearchInterface::findProgress() const
 void CLightningFastViewerSearchInterface::stopFind()
 {
 	_viewer->stopFind();
+}
+
+void CLightningFastViewerSearchInterface::setOnBackgroundSearchAdvanced(std::function<void ()> onAdvanced)
+{
+	_viewer->setOnBackgroundSearchAdvanced(std::move(onAdvanced));
 }

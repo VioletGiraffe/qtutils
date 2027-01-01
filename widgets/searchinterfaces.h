@@ -8,6 +8,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QTextCursor>
 RESTORE_COMPILER_WARNINGS
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -98,6 +99,7 @@ public:
 	FindResult continueFind() override;
 	double findProgress() const override;
 	void stopFind() override;
+	void setOnBackgroundSearchAdvanced(std::function<void ()> onAdvanced) override;
 
 private:
 	const QPointer<CLightningFastViewerWidget> _viewer; // The search interface may outlive the view

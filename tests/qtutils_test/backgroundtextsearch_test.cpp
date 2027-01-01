@@ -2,6 +2,7 @@
 
 #include "text/cbackgroundtextsearch.h"
 #include "text/cbytesource.h"
+#include "widgets/cfadingnotice.h"
 #include "widgets/cfindbar.h"
 #include "widgets/clightningfastviewer.h"
 #include "widgets/searchinterfaces.h"
@@ -10,6 +11,7 @@
 
 // Submodule includes
 #include "compiler/compiler_warnings_control.h"
+#include "utility/on_scope_exit.hpp"
 
 
 DISABLE_COMPILER_WARNINGS
@@ -17,8 +19,11 @@ DISABLE_COMPILER_WARNINGS
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QObject>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QString>
@@ -83,7 +88,7 @@ private:
 
 CBackgroundTextSearch searchIn(std::shared_ptr<const CByteSource> source)
 {
-	return CBackgroundTextSearch{ std::move(source), CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii };
+	return CBackgroundTextSearch{ std::move(source), CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, [] {} };
 }
 
 CBackgroundTextSearch::FindOutcome find(CBackgroundTextSearch& search, const Pattern& pattern, QTextDocument::FindFlags flags, int64_t from, bool wrapAround)
@@ -210,6 +215,36 @@ TEST_CASE("Background find stops and the same find started again goes on", "[bac
 	CHECK(waitForCount([&] { search.continueCount(counting); return counting.count(source->size(), std::nullopt); }).total == 1);
 }
 
+TEST_CASE("Background search reports whenever it has results to take", "[backgroundsearch][find][count]")
+{
+	const int64_t size = GENERATE(as<int64_t>{}, 0, 20 * MB);
+	const auto source = std::make_shared<NeedleSource>(size, size > 0 ? std::vector<int64_t>{ 100, size - 100 } : std::vector<int64_t>{});
+	std::atomic<int> reports = 0;
+	CBackgroundTextSearch search{ source, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, [&reports] { ++reports; } };
+	auto waitForReport = [&reports, taken = 0]() mutable {
+		stepUntil([&] { return reports > taken; }, [](bool reported) { return reported; });
+		++taken;
+	};
+
+	search.startFind(needle, {}, size / 2, false);
+	CBackgroundTextSearch::FindOutcome outcome;
+	do
+	{
+		waitForReport();
+		outcome = search.continueFind();
+	} while (outcome.result == FindResult::Searching);
+	CHECK(outcome.result == (size > 0 ? FindResult::Found : FindResult::NotFound));
+
+	MatchCounting counting{ needle, {} };
+	search.continueCount(counting);
+	while (counting.countedUpTo < size)
+	{
+		waitForReport();
+		search.continueCount(counting);
+	}
+	CHECK(counting.total == (size > 0 ? 2 : 0));
+}
+
 static void showSized(QWidget& widget)
 {
 	widget.setAttribute(Qt::WA_DontShowOnScreen);
@@ -292,6 +327,18 @@ struct HexViewHost
 		stepUntil([&] { QApplication::processEvents(); return showsLabel(text); }, [](bool shown) { return shown; });
 	}
 
+	[[nodiscard]] bool showsNotice() const
+	{
+		return std::ranges::any_of(host.findChildren<QWidget*>(), [](const QWidget* widget) { return dynamic_cast<const CFadingNotice*>(widget) && widget->isVisible(); });
+	}
+
+	void pressEsc() const
+	{
+		QKeyEvent press{ QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier };
+		QApplication::sendEvent(host.window(), &press);
+	}
+
+	void activate() const { bar->findActions().at(0)->trigger(); }
 	void findNext() const { bar->findActions().at(1)->trigger(); }
 	// As a click on its scroll bar mark does
 	void pickMatch(MatchRange match) const { _searchInterface->pickMatch(match); }
@@ -304,6 +351,19 @@ private:
 	CFindBar::SearchInterface* _searchInterface = nullptr; // Owned by the bar
 };
 
+// Counts the calls queued for an object as they arrive
+struct QueuedCallCounter final : QObject
+{
+	bool eventFilter(QObject* watched, QEvent* event) override
+	{
+		if (event->type() == QEvent::MetaCall)
+			++count;
+		return QObject::eventFilter(watched, event);
+	}
+
+	int count = 0;
+};
+
 } // namespace
 
 TEST_CASE("Find bar follows a search in the background", "[backgroundsearch][findbar]")
@@ -312,7 +372,8 @@ TEST_CASE("Find bar follows a search in the background", "[backgroundsearch][fin
 	const HexViewHost window{ source };
 
 	window.findNext();
-	window.waitForLabel(QStringLiteral("1/3"));
+	// Delivers what the search reports and no timer events, so the bar cannot rely on its timer for the results
+	stepUntil([&] { QCoreApplication::sendPostedEvents(window.view, QEvent::MetaCall); return window.showsLabel(QStringLiteral("1/3")); }, [](bool shown) { return shown; });
 	window.findNext(); // From the complete count
 	CHECK(window.showsLabel(QStringLiteral("2/3")));
 
@@ -351,7 +412,7 @@ TEST_CASE("A picked match ends the search in the background and Find leaves it g
 	window.findNext();
 	QApplication::processEvents();
 
-	window.bar->findActions().at(0)->trigger();
+	window.activate();
 	source->blocked = false;
 	if (GENERATE(false, true))
 	{
@@ -368,19 +429,15 @@ TEST_CASE("Esc stops a search in the background and then hides the find bar", "[
 	source->blockedFrom = 2 * MB;
 	source->blocked = true;
 	const HexViewHost window{ source };
-	const auto pressEsc = [&window] {
-		QKeyEvent press{ QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier };
-		QApplication::sendEvent(window.host.window(), &press);
-	};
 
 	window.findNext();
 	QApplication::processEvents();
 	source->blocked = false; // Stopping waits for the read
-	pressEsc();
+	window.pressEsc();
 	CHECK(window.bar->isVisible());
 	CHECK(window.view->findProgress() == 0.0);
 
-	pressEsc();
+	window.pressEsc();
 	CHECK(!window.bar->isVisible());
 
 	// The content can change during a search once the bar's interface is gone, as the text viewer does it
@@ -389,4 +446,41 @@ TEST_CASE("Esc stops a search in the background and then hides the find bar", "[
 	window.view->setText(QStringLiteral("text"));
 	QApplication::processEvents();
 	CHECK(!window.view->searchesInBackground());
+}
+
+TEST_CASE("A count stopped with Esc stays stopped when its step ends", "[backgroundsearch][findbar]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 100, 4 * MB });
+	source->blockedFrom = 2 * MB;
+	source->blocked = true;
+	const HexViewHost window{ source };
+	QueuedCallCounter stepsEnded;
+	window.view->installEventFilter(&stepsEnded);
+
+	window.activate();
+	window.pressEsc();
+	CHECK(window.bar->isVisible());
+	source->blocked = false;
+	stepUntil([&] { QApplication::processEvents(); return stepsEnded.count; }, [](int count) { return count > 0; });
+	CHECK(std::ranges::none_of(window.bar->findChildren<QLabel*>(), [](const QLabel* label) { return label->text().contains(QLatin1Char{ '/' }); }));
+
+	window.activate();
+	window.waitForLabel(QStringLiteral("?/2"));
+}
+
+TEST_CASE("Find bar shows that it searches while a read takes long", "[backgroundsearch][findbar]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 4 * MB });
+	source->blockedFrom = 2 * MB; // A paint reads the start on this thread
+	source->blocked = true;
+	const HexViewHost window{ source };
+	EXEC_ON_SCOPE_EXIT([&source] { source->blocked = false; }); // The window waits for the read as it goes
+
+	window.findNext();
+	CHECK(!window.showsNotice());
+	stepUntil([&] { QApplication::processEvents(); return window.showsNotice(); }, [](bool shown) { return shown; });
+
+	source->blocked = false;
+	window.waitForLabel(QStringLiteral("1/1"));
+	CHECK(!window.showsNotice());
 }
