@@ -132,7 +132,7 @@ The `qtcore_helpers/` headers must stay header-only and need only Qt Core: code 
 
 | Header | Facility |
 |---|---|
-| `appimage/appimagedesktopentry.h` | Installs and uninstalls the user's applications menu entry for the running AppImage: its own desktop file and icon, pointed at the AppImage file and hidden by `TryExec` once that file is gone. Adds a Help menu toggle and asks once whether to install. The entry's file ID is `QGuiApplication::desktopFileName()`. |
+| `appimage/appimagedesktopentry.h` | Installs and uninstalls the user's applications menu entry for the running AppImage: its own desktop file and icon, pointed at the AppImage file and hidden by `TryExec` once that file is gone. Adds a Help menu toggle, asks once whether to install, and refreshes an installed entry that no longer matches the AppImage. The entry's file ID is `QGuiApplication::desktopFileName()`. |
 
 ### Scripts
 

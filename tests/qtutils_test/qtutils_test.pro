@@ -41,6 +41,7 @@ HEADERS += backgroundsearch_waiting.h
 SOURCES += \
 	main.cpp \
 	aboutdialog_test.cpp \
+	appimagedesktopentry_test.cpp \
 	backgroundtextsearch_test.cpp \
 	backgroundtextlayout_test.cpp \
 	displayformatting_test.cpp \

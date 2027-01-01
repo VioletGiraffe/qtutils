@@ -5,6 +5,7 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QAction>
+#include <QByteArray>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -106,6 +107,14 @@ QString tryExecLine()
 	return QString::fromUtf8(file.readAll()).split('\n');
 }
 
+[[nodiscard]] std::expected<QByteArray, QString> fileContents(const QString& path)
+{
+	QFile file{ path };
+	if (!file.open(QFile::ReadOnly))
+		return std::unexpected(QObject::tr("Cannot read %1: %2").arg(path, file.errorString()));
+	return file.readAll();
+}
+
 // Empty when the file cannot be read or its [Desktop Entry] group has no Icon key
 QString desktopEntryIcon(const QString& entryFilePath)
 {
@@ -175,11 +184,43 @@ QString entryText(const QStringList& templateLines, const QString& icon)
 	return lines.join('\n');
 }
 
-[[nodiscard]] std::expected<void, QString> createParentFolder(const QString& filePath)
+// What install() writes
+struct EntryFiles
 {
-	const QString folder = QFileInfo{ filePath }.absolutePath();
+	QByteArray entry;
+	QByteArray icon;
+	QString iconPath;
+};
+
+[[nodiscard]] std::expected<EntryFiles, QString> filesToInstall()
+{
+	const QString templatePath = appDirFilePath(QGuiApplication::desktopFileName() + ".desktop");
+	const auto templateLines = readLines(templatePath);
+	if (!templateLines)
+		return std::unexpected(templateLines.error());
+
+	const auto sourceIcon = appDirIconPath(desktopEntryIcon(templatePath));
+	if (!sourceIcon)
+		return std::unexpected(sourceIcon.error());
+
+	const auto icon = fileContents(*sourceIcon);
+	if (!icon)
+		return std::unexpected(icon.error());
+
+	const QString iconPath = iconDestinationPath(*sourceIcon);
+	return EntryFiles{ .entry = entryText(*templateLines, iconPath).toUtf8(), .icon = *icon, .iconPath = iconPath };
+}
+
+// Atomic: the desktop watches these folders and may read a file at any time, and a failure keeps the previous file
+[[nodiscard]] std::expected<void, QString> writeFile(const QString& path, const QByteArray& contents)
+{
+	const QString folder = QFileInfo{ path }.absolutePath();
 	if (!QDir{}.mkpath(folder))
 		return std::unexpected(QObject::tr("Cannot create the folder %1").arg(folder));
+
+	QSaveFile file{ path };
+	if (!file.open(QFile::WriteOnly) || file.write(contents) < 0 || !file.commit())
+		return std::unexpected(QObject::tr("Cannot write %1: %2").arg(path, file.errorString()));
 	return {};
 }
 
@@ -226,35 +267,21 @@ std::expected<void, QString> AppImageDesktopEntry::install()
 	assert_r(runningFromAppImage());
 	assert_r(!QGuiApplication::desktopFileName().isEmpty());
 
-	const QString templatePath = appDirFilePath(QGuiApplication::desktopFileName() + ".desktop");
-	const auto templateLines = readLines(templatePath);
-	if (!templateLines)
-		return std::unexpected(templateLines.error());
+	const auto files = filesToInstall();
+	if (!files)
+		return std::unexpected(files.error());
 
-	const auto sourceIcon = appDirIconPath(desktopEntryIcon(templatePath));
-	if (!sourceIcon)
-		return std::unexpected(sourceIcon.error());
-
-	// An entry for another AppImage file may show an icon of another size or format
-	if (const auto removed = removeFile(installedEntryIconPath()); !removed)
-		return removed;
-
-	const QString icon = iconDestinationPath(*sourceIcon);
-	if (const auto created = createParentFolder(icon); !created)
-		return created;
-	if (const auto removed = removeFile(icon); !removed)
-		return removed;
-	if (QFile source{ *sourceIcon }; !source.copy(icon))
-		return std::unexpected(QObject::tr("Cannot write %1: %2").arg(icon, source.errorString()));
-
-	// Atomic: the desktop watches this folder and may read the file at any time
-	QSaveFile entry{ entryPath() };
-	if (const auto created = createParentFolder(entry.fileName()); !created)
-		return created;
-	if (!entry.open(QFile::WriteOnly) || entry.write(entryText(*templateLines, icon).toUtf8()) < 0 || !entry.commit())
-		return std::unexpected(QObject::tr("Cannot write %1: %2").arg(entry.fileName(), entry.errorString()));
+	const QString replacedIcon = installedEntryIconPath();
+	// The icon goes first: a menu never shows the entry without it
+	if (const auto written = writeFile(files->iconPath, files->icon); !written)
+		return written;
+	if (const auto written = writeFile(entryPath(), files->entry); !written)
+		return written;
 
 	updateDesktopDatabase();
+	// The replaced entry may have shown an icon of another size or format
+	if (replacedIcon != files->iconPath)
+		return removeFile(replacedIcon);
 	return {};
 }
 
@@ -267,6 +294,19 @@ std::expected<void, QString> AppImageDesktopEntry::uninstall()
 
 	updateDesktopDatabase();
 	return removeFile(icon);
+}
+
+void AppImageDesktopEntry::refreshIfOutdated()
+{
+	if (!runningFromAppImage() || !installedForThisAppImage())
+		return;
+
+	const auto files = filesToInstall();
+	if (files && fileContents(entryPath()) == files->entry && fileContents(files->iconPath) == files->icon)
+		return;
+
+	if (const auto installed = install(); !installed)
+		qWarning() << "Cannot refresh the desktop entry:" << installed.error();
 }
 
 void AppImageDesktopEntry::addToggleAction(QMenu& menu, QWidget* dialogParent, QAction* before)

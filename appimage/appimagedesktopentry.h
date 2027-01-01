@@ -25,6 +25,10 @@ namespace AppImageDesktopEntry {
 // Requires runningFromAppImage(). Replaces an entry for another AppImage file.
 [[nodiscard]] std::expected<void, QString> install();
 [[nodiscard]] std::expected<void, QString> uninstall();
+// For every start of the application. Repeats install() when the installed entry or its icon differs from what install() writes:
+// after an update of the AppImage, but also after a manual edit. Does nothing when no entry is installed for this AppImage file.
+// Failures are only logged.
+void refreshIfOutdated();
 
 // Adds an install / uninstall toggle to menu, only when runningFromAppImage(): before `before`, or last when it is null.
 // Failures are reported over dialogParent.
