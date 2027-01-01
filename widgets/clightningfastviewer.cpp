@@ -1550,6 +1550,29 @@ void CLightningFastViewerWidget::moveToEnd()
 	moveCursorTo(lastCellOffset());
 }
 
+int64_t CLightningFastViewerWidget::topPosition() const
+{
+	if (_text.isPaged())
+		return _topPosition;
+
+	const qsizetype line = firstVisibleLine();
+	if (_mode == Mode::Hex)
+		return line * _bytesPerLine;
+	return line < totalLines() ? _text.lineStart(line) : 0;
+}
+
+void CLightningFastViewerWidget::scrollToPosition(int64_t position)
+{
+	if (contentSize() == 0)
+		return;
+
+	position = std::clamp<int64_t>(position, 0, contentSize() - 1);
+	if (_mode == Mode::Text && !loadTextAround(position, 0))
+		return;
+	if (const qsizetype line = lineOfOffset(position); line >= 0)
+		scrollToFirstLine(line);
+}
+
 qsizetype CLightningFastViewerWidget::lastCellOffset()
 {
 	const qsizetype last = qMax<qsizetype>(contentSize() - 1, 0);

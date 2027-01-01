@@ -218,6 +218,40 @@ TEST_CASE("A paged text keeps the line at the top when it is resized", "[pagedte
 	CHECK(viewer.topLineNumber() == lineCount - viewer.visibleLines());
 }
 
+TEST_CASE("The view scrolls to a position and tells where it is", "[pagedtext][lightningviewer]")
+{
+	PagedViewer viewer;
+	const QByteArray utf8 = sampleText().toUtf8();
+	const qsizetype lineSize = utf8.size() / lineCount;
+	const qsizetype charsPerLine = sampleText().size() / lineCount;
+	constexpr int line = 12'345;
+
+	viewer.widget.scrollToPosition(line * lineSize + 20);
+	CHECK(viewer.widget.topPosition() == line * lineSize);
+	CHECK(viewer.topLineNumber() == line);
+
+	viewer.widget.setText(sampleText());
+	CHECK(viewer.widget.topPosition() == 0);
+	viewer.widget.scrollToPosition(line * charsPerLine + 20);
+	CHECK(viewer.widget.topPosition() == line * charsPerLine);
+	CHECK(viewer.topLineNumber() == line);
+
+	viewer.widget.setData(viewer.source);
+	viewer.widget.scrollToPosition(line * lineSize);
+	CHECK(viewer.widget.topPosition() <= line * lineSize);
+	CHECK(viewer.widget.topPosition() > line * lineSize - 128);
+
+	// As far as there is content
+	viewer.widget.setText(viewer.source, CTextBlockDecoder{ CTextBlockDecoder::Unicode::Utf8 }, 0);
+	viewer.widget.scrollToPosition(utf8.size() + 100);
+	CHECK(viewer.topLineNumber() == lineCount - viewer.visibleLines());
+	viewer.widget.scrollToPosition(-5);
+	CHECK(viewer.widget.topPosition() == 0);
+	viewer.widget.setText(QString{});
+	viewer.widget.scrollToPosition(5);
+	CHECK(viewer.widget.topPosition() == 0);
+}
+
 TEST_CASE("The cursor moves through a paged text as through one held whole", "[pagedtext][lightningviewer]")
 {
 	const auto seed = std::random_device{}();

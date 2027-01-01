@@ -97,6 +97,10 @@ public:
 	void setMatchMarkInteraction(CScrollBarMarks::Interaction interaction);
 	void moveToStart();
 	void moveToEnd();
+	// Where the first line in view starts: a character in a text held whole, otherwise a byte
+	[[nodiscard]] int64_t topPosition() const;
+	// Scrolls the line at the position to the top, or as near to it as the end of the content allows. Without effect before the first resize.
+	void scrollToPosition(int64_t position);
 
 	// The menu a right-click shows: copying the selection, selecting all. The caller owns it.
 	[[nodiscard]] QMenu* createStandardContextMenu();
