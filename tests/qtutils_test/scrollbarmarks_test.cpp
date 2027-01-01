@@ -1,3 +1,5 @@
+#include "backgroundsearch_waiting.h"
+
 #include "widgets/clightningfastviewer.h"
 #include "widgets/cscrollbarmarks.h"
 #include "widgets/searchinterfaces.h"
@@ -549,7 +551,7 @@ static void checkMarksFollowMatches(View& view, Search& search)
 	QScrollBar& scrollBar = *view.verticalScrollBar();
 	const QString pattern = QStringLiteral("needle");
 	const auto countHighlighted = [&](bool highlight) {
-		return search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, highlight).total;
+		return waitForCount([&] { return search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, highlight); }).total;
 	};
 
 	const auto updateMarks = [&view] {
@@ -563,7 +565,7 @@ static void checkMarksFollowMatches(View& view, Search& search)
 	std::vector<int> markCenters;
 	for (int i = 0; i < 2; ++i)
 	{
-		REQUIRE(search.find(pattern, {}) == FindResult::Found);
+		REQUIRE(waitForFind(search, search.find(pattern, {})) == FindResult::Found);
 		updateMarks();
 		const std::vector<int> rows = rowsPainted(scrollBar, SearchMatchStyle::currentFill);
 		REQUIRE(!rows.empty());
@@ -703,8 +705,8 @@ TEST_CASE("A click on a mark of the viewer goes to its match", "[scrollbarmarks]
 	int picks = 0;
 	search.setOnMatchPicked([&picks] { ++picks; });
 	const QString pattern = QStringLiteral("needle");
-	const auto count = [&] { return search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, true); };
-	REQUIRE(search.find(pattern, QTextDocument::FindBackward) == FindResult::Found); // The last match: without a cursor, from the end
+	const auto count = [&] { return waitForCount([&] { return search.countMatches(pattern, {}, QDeadlineTimer{ QDeadlineTimer::Forever }, true); }); };
+	REQUIRE(waitForFind(search, search.find(pattern, QTextDocument::FindBackward)) == FindResult::Found); // The last match: without a cursor, from the end
 	REQUIRE(count().number == 2);
 	viewer.viewport()->grab(); // Its paint passes the matches on
 	waitForMarks();

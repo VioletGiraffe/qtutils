@@ -94,6 +94,10 @@ public:
 	std::shared_ptr<const MatchList> countedMatches() const override;
 	MatchDescription describeMatch(MatchRange match, int64_t contextLength) override;
 	void selectMatch(MatchRange match) override;
+	bool searchesInBackground() const override;
+	FindResult continueFind() override;
+	double findProgress() const override;
+	void stopFind() override;
 
 private:
 	const QPointer<CLightningFastViewerWidget> _viewer; // The search interface may outlive the view

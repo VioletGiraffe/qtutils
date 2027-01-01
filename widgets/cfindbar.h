@@ -17,6 +17,7 @@ RESTORE_COMPILER_WARNINGS
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 class CFadingNotice;
 class CFindMatchesPopup;
@@ -38,9 +39,10 @@ class QToolButton;
 //   Once the count is complete, the list button opens the counted matches, numbered as the count numbers them; see CFindMatchesPopup.
 //   While the list is open, the bar takes up its place in the host's layout, so the content shrinks to what the list leaves uncovered.
 //   In a host too short for that, the list covers some of the content.
+//   A SearchInterface may search in the background: the bar then polls it for the result, with the same notice and Esc as a long count.
 //   The host must add findActions() to a visible widget of its window, e.g. a menu: shortcuts on the hidden bar never fire.
 //   Hidden until any of its actions; only Find moves the focus into it. Enter searches forward, Shift+Enter backward.
-//   While visible, the bar takes Esc from its window's shortcuts: Esc stops a count in progress, which Find or the next search resumes, and otherwise hides the bar.
+//   While visible, the bar takes Esc from its window's shortcuts: Esc stops a search or a count in progress, and otherwise hides the bar. Find or the next search resumes a stopped count.
 //   A widget that handles Esc itself still gets it first.
 //   Hiding on Esc or the close button moves focus from the bar back to the widget focused before activate().
 //   Derives QFrame: a stylesheet background does not paint on a plain QWidget subclass.
@@ -53,7 +55,7 @@ public:
 	public:
 		virtual ~SearchInterface() = default;
 
-		// Both wrap around at either end
+		// Both wrap around at either end. May return Searching only if searchesInBackground().
 		virtual FindResult find(const QString& pattern, QTextDocument::FindFlags flags) = 0;
 		virtual FindResult find(const QRegularExpression& pattern, QTextDocument::FindFlags flags) = 0;
 		// Both count the matches a forward find steps through, until the deadline. A call for the pattern and flags of the last count resumes it.
@@ -68,6 +70,14 @@ public:
 		virtual MatchDescription describeMatch(MatchRange match, int64_t contextLength) = 0;
 		// Makes the match the current one, as a search stopping at it does
 		virtual void selectMatch(MatchRange match) = 0;
+
+		// True: countMatches() returns at once with what was counted by then, whatever its deadline, and find() may return Searching
+		[[nodiscard]] virtual bool searchesInBackground() const { return false; }
+		// After find() returned Searching: its result, or Searching again
+		virtual FindResult continueFind() { return FindResult::NotFound; }
+		// The part of the content searched by then, from 0 to 1
+		[[nodiscard]] virtual double findProgress() const { return 0.0; }
+		virtual void stopFind() {}
 
 		// Selects a match the user picked in the content, such as by its scroll bar mark, and reports that
 		void pickMatch(MatchRange match);
@@ -111,14 +121,19 @@ private:
 	void showMatchesInPlace();
 	// Shows the bar; activates it instead of searching while the pattern is empty
 	void findMatch(bool backward);
+	// Shows the result of a search and starts counting the matches, or waits for a result that is not there yet
+	void handleFindResult(FindResult result, bool backward);
+	// Checks on the search in progress
+	void continueFind();
 	// Counts on the matches of the pattern and options in the bar, highlighting them if Highlight all is on; the timer counts on while there are more
 	void updateMatchCount();
 	// One step of updateMatchCount(), until the deadline
 	void continueMatchCount(QDeadlineTimer deadline);
 	// Counts on the matches of the pattern and options in the bar until the deadline, highlighting them if Highlight all is on
 	[[nodiscard]] MatchCount countMatchesUntil(QDeadlineTimer deadline);
-	// Leaves the count as far as it got
-	void stopMatchCount();
+	void startSearchTimer();
+	// Drops a search in progress and leaves a count as far as it got
+	void stopSearch();
 	// FindCaseSensitively and FindWholeWords as the option boxes set them
 	[[nodiscard]] QTextDocument::FindFlags optionFlags() const;
 	void clearMatchCount();
@@ -134,7 +149,10 @@ private:
 	// Created on first use; null without a parent to show it over
 	[[nodiscard]] CFadingNotice* notice();
 	void showWrapAroundNotice(bool backward);
-	void showCountProgress(const MatchCount& count);
+	// True once a search or a count has taken long enough to show its progress, unless that would replace a wrap-around notice: that one stays until it fades
+	[[nodiscard]] bool progressDue() const;
+	void showProgress(const QString& message);
+	void hideProgress();
 	void toggleMatchList();
 	// Grows the bar by 'space' on its sides, to be covered by the list instead of the content; empty to restore it
 	void reserveListSpace(const QMargins& space);
@@ -156,11 +174,16 @@ private:
 	QLabel* _countLabel = nullptr;
 	QToolButton* _listMatchesButton = nullptr;
 	QLabel* _statusLabel = nullptr;
-	CFadingNotice* _notice = nullptr; // A child of the parent: the wrap-around notice and the count's progress
+	CFadingNotice* _notice = nullptr; // A child of the parent: the wrap-around notice and the progress of a search or a count
 	QPointer<CFindMatchesPopup> _matchesPopup;
-	QTimer* _countTimer = nullptr; // Active while a count goes on
-	QElapsedTimer _countElapsed; // Since the count's timer started
+	QTimer* _searchTimer = nullptr; // Active while a search or a count goes on
+	QElapsedTimer _searchElapsed; // Since _searchTimer started
+	struct PendingFind
+	{
+		bool backward;
+	};
+	std::optional<PendingFind> _pendingFind; // Waits for the search interface's result
 	MatchCount _matchCount; // As _countLabel shows it; all zero while it is empty
 	bool _patternErrorTint = false;
-	bool _countProgressShown = false; // The notice shows the count's progress
+	bool _progressShown = false; // The notice shows the progress of a search or a count
 };

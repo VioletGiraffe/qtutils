@@ -52,7 +52,7 @@ void MatchCounting::add(int64_t start, int64_t length)
 
 MatchCount MatchCounting::count(int64_t contentSize, std::optional<int64_t> selectedStart) const
 {
-	MatchCount result{ .total = total, .stored = static_cast<int64_t>(matches->size()), .scanned = countedUpTo, .contentSize = contentSize, .gaveUp = gaveUp };
+	MatchCount result{ .total = total, .stored = static_cast<int64_t>(matches->size()), .scanned = countedUpTo, .contentSize = contentSize, .gaveUp = gaveUp, .readFailed = readFailed };
 	if (!selectedStart)
 		return result;
 

@@ -8,6 +8,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QAbstractScrollArea>
 #include <QBrush>
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QDeadlineTimer>
 #include <QFont>
 #include <QFontMetrics>
@@ -21,12 +22,15 @@ RESTORE_COMPILER_WARNINGS
 #include <utility>
 #include <vector>
 
+class CBackgroundTextSearch;
+class CByteSource;
+class CFadingNotice;
 class QMenu;
 class QPalette;
 
 // Read-only text and hex viewer for content too large to lay out as a document: it indexes visual lines
 // instead, so open time and memory follow the line count rather than the file size.
-//   setText enters text mode, setData enters hex mode.
+//   setText enters text mode, setData enters hex mode. Hex mode reads only the bytes it shows, copies or searches, so the content can be of any size.
 //   Beyond the API below: a wrap-aware line number column, keyboard navigation, clipboard, context menu.
 //   Both find() overloads honour FindBackward, FindWholeWords and FindCaseSensitively, and wrap around at either end on request.
 //   No syntax highlighting and no rich text: those need a QTextEdit, which must lay the document out.
@@ -34,15 +38,28 @@ class CLightningFastViewerWidget final : public QAbstractScrollArea
 {
 public:
 	explicit CLightningFastViewerWidget(QWidget* parent = nullptr);
+	~CLightningFastViewerWidget() override;
 
 	// The font this widget sets on itself from its parent's font, exposed so sibling views can match it. A font set by the caller afterwards still wins.
 	// Sized so that its 'M' is as tall as the reference's; attributes the chosen family leaves unset come from 'reference'.
 	[[nodiscard]] static QFont preferredFixedFont(const QFont& reference);
 
 	void setData(const QByteArray& bytes);
+	// Released by the next setData() or setText(), or with the widget; each waits for a read by a search in progress
+	void setData(std::shared_ptr<const CByteSource> bytes);
 	void setText(const QString& text);
 	void setWordWrap(bool enabled);
 	void setTabWidth(int columns);
+
+	// Hex mode searches in the background:
+	//   find() returns Searching, unless a complete count of the pattern holds the answer; continueFind() then has the result once it is there.
+	//   countMatches() ignores its deadline and returns at once with what was counted by then. It doesn't go on while a find is in progress.
+	[[nodiscard]] bool searchesInBackground() const;
+	// The result of the find in progress, which ends with it, or Searching. Requires that find() returned Searching, and no stopFind() since.
+	FindResult continueFind();
+	// The part of the content searched, from 0 to 1
+	[[nodiscard]] double findProgress() const;
+	void stopFind();
 
 	// A match becomes the current match: highlighted apart from the selection, with the cursor at its start.
 	// NotFound leaves the view as it was. wrapAround: a miss continues from the far end.
@@ -129,6 +146,9 @@ private:
 	// Common methods
 	[[nodiscard]] qsizetype totalLines() const;
 	[[nodiscard]] int visibleLines() const;
+	[[nodiscard]] qsizetype firstVisibleLine() const;
+	// As near as the scroll bar's range and steps allow
+	void scrollToFirstLine(qsizetype line);
 	// Viewport x of content column 0. The line label column keeps its place while the content scrolls under it.
 	[[nodiscard]] int contentOriginX() const;
 	// Viewport width left for content once the line label column has taken its share. Zero where the column fills the viewport.
@@ -140,8 +160,10 @@ private:
 	// Shows as much of the match's first line as fits, with some context when it was out of view
 	void scrollToMatch(MatchRange match);
 	// Renders the selected bytes as the given column shows them. Text mode has only its own text, so it ignores the format.
+	// Shows a notice instead when the selection is too large or cannot be read.
 	void copySelection(Region format);
 	void selectAll();
+	void showNotice(const QString& message);
 	[[nodiscard]] bool isSelected(qsizetype offset) const;
 	enum class Highlight { None, OtherMatch, CurrentMatch, Selection };
 	// The strongest highlight on a cell: the current match, then the selection or the cursor block, then the other counted matches
@@ -180,21 +202,13 @@ private:
 	[[nodiscard]] std::optional<MatchRange> markedMatch() const;
 	void setCurrentMatch(qsizetype start, qsizetype length);
 	[[nodiscard]] qsizetype searchStartOffset(bool backward, qsizetype haystackSize) const;
-	// The text a regex search runs over. In hex mode the bytes are converted once and kept until the content changes.
-	[[nodiscard]] const QString& regexHaystack();
-	// _data with every byte case-folded, converted once and kept until the content changes
-	[[nodiscard]] const QByteArray& foldedData();
+	FindResult startBackgroundFind(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags options, bool wrapAround);
+	MatchCount continueBackgroundCount(MatchCounting& counting);
+	// Repaints if the count has stored more matches than storedBefore and they are highlighted
+	void updateIfMoreMatchesShown(const MatchCounting& counting, size_t storedBefore);
 
 	// Characters in text mode, bytes in hex mode
 	[[nodiscard]] qsizetype contentSize() const;
-	// What an exact search runs on to find 'exp' in hex mode
-	struct ByteSearch
-	{
-		QByteArray haystack;
-		QByteArray needle;
-	};
-	// nullopt when 'exp' cannot occur in bytes
-	[[nodiscard]] std::optional<ByteSearch> byteSearchFor(const QString& exp, QTextDocument::FindFlags options);
 	// Makes the match that searchFrom() finds from the cursor the current one; see matchWithWrapAround()
 	template <typename SearchFrom>
 	FindResult goToNearestMatch(SearchFrom searchFrom, bool backward, bool wrapAround);
@@ -210,6 +224,8 @@ private:
 
 	// Hex mode methods
 	void calculateHexLayout();
+	// nullopt when the bytes cannot be read. Keeps the last result, a failure too: an unreachable file would delay every paint.
+	[[nodiscard]] const std::optional<QByteArray>& bytesToShow(qsizetype offset, qsizetype count);
 
 	// Resolved once per paint, not per line
 	struct HexColors
@@ -237,7 +253,8 @@ private:
 	[[nodiscard]] LineLayout calculateHexLineLayout(int bytesPerLine) const;
 	// Content x of the byte's first digit in the hex column
 	[[nodiscard]] int hexColumnX(qsizetype byteInLine) const;
-	void drawHexLine(QPainter& painter, const HexColors& colors, qsizetype offset, int y);
+	// bytes: the content from 'offset' on, at least the whole line unless the content ends in it
+	void drawHexLine(QPainter& painter, const HexColors& colors, QByteArrayView bytes, qsizetype offset, int y);
 	[[nodiscard]] Region regionAtPos(const QPoint& pos) const;
 	// The column a click at pos selects in. Differs from regionAtPos only over the line label column, which selects in the hex column.
 	[[nodiscard]] Region selectionRegionAtPos(const QPoint& pos) const;
@@ -285,9 +302,14 @@ private:
 	Mode _mode = Mode::Hex;
 
 	// Hex mode data
-	QByteArray _data;
-	QString _hexSearchText;    // Latin-1 view of _data, built on demand by regexHaystack()
-	QByteArray _foldedData;    // Case-folded _data, built on demand by foldedData()
+	std::shared_ptr<const CByteSource> _bytes; // Null in text mode and before any content is set
+	struct ShownBytes
+	{
+		qsizetype offset = -1;
+		qsizetype count = 0;
+		std::optional<QByteArray> bytes;
+	};
+	ShownBytes _shownBytes; // See bytesToShow()
 	qsizetype _bytesPerLine = 16;
 
 	// Text mode data
@@ -307,6 +329,7 @@ private:
 	int _lineHeight = 0;
 	int _charWidth = 0;
 	int _tabWidth = 4;
+	qsizetype _linesPerScrollStep = 1; // More than one where the vertical scroll bar could not count the lines
 	int _lineLabelColumnWidth = 0; // The band alone, both modes, in viewport coordinates: the content starts a margin further right
 	// Columns per BMP code point, memoized. Empty until the first non-ASCII character, cleared on font change.
 	mutable std::vector<uint8_t> _charColumns;
@@ -316,11 +339,13 @@ private:
 	QFontMetrics _fontMetrics;
 	QFont _paintFont; // font() with letter spacing that makes every character exactly _charWidth wide
 	Selection _selection;
+	std::unique_ptr<CBackgroundTextSearch> _backgroundSearch; // Of _bytes; null in text mode and before any content is set
 	std::optional<MatchCounting> _matchCounting; // Of the last pattern countMatches() was given, until the content changes
 	std::optional<MatchRange> _currentMatch; // The last find() result; currentMatch() drops it once the cursor moves off
 	bool _currentMatchMarked = false;
 	size_t _maxStoredMatches = maxStoredMatches;
 	bool _highlightCountedMatches = false;
+	CFadingNotice* _notice = nullptr; // A child, created by the first showNotice()
 	CScrollBarMarks* _scrollBarMarks = nullptr; // A child of the vertical scroll bar
 	QPoint _dragPos;          // Last position of a drag in progress, in viewport coordinates
 	int _autoScrollTimer = 0; // startTimer id while a drag is past a viewport edge; 0 otherwise

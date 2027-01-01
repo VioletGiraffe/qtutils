@@ -731,3 +731,23 @@ void CLightningFastViewerSearchInterface::selectMatch(MatchRange match)
 {
 	_viewer->selectMatch(match);
 }
+
+bool CLightningFastViewerSearchInterface::searchesInBackground() const
+{
+	return _viewer->searchesInBackground();
+}
+
+FindResult CLightningFastViewerSearchInterface::continueFind()
+{
+	return _viewer->continueFind();
+}
+
+double CLightningFastViewerSearchInterface::findProgress() const
+{
+	return _viewer->findProgress();
+}
+
+void CLightningFastViewerSearchInterface::stopFind()
+{
+	_viewer->stopFind();
+}

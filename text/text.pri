@@ -1,4 +1,5 @@
 HEADERS += \
+	$$PWD/cbackgroundtextsearch.h \
 	$$PWD/cbytesource.h \
 	$$PWD/ctextblockdecoder.h \
 	$$PWD/ctextblocksearch.h \
@@ -7,6 +8,7 @@ HEADERS += \
 	$$PWD/markdownwriter.h
 
 SOURCES += \
+	$$PWD/cbackgroundtextsearch.cpp \
 	$$PWD/ctextblockdecoder.cpp \
 	$$PWD/ctextblocksearch.cpp \
 	$$PWD/ctextmatcher.cpp \

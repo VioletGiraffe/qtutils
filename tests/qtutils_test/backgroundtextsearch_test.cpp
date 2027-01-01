@@ -1,0 +1,392 @@
+#include "backgroundsearch_waiting.h"
+
+#include "text/cbackgroundtextsearch.h"
+#include "text/cbytesource.h"
+#include "widgets/cfindbar.h"
+#include "widgets/clightningfastviewer.h"
+#include "widgets/searchinterfaces.h"
+#include "qtcore_helpers/catch_qt.hpp"
+
+
+// Submodule includes
+#include "compiler/compiler_warnings_control.h"
+
+
+DISABLE_COMPILER_WARNINGS
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QRegularExpression>
+#include <QScrollBar>
+#include <QString>
+#include <QVBoxLayout>
+#include <QWidget>
+RESTORE_COMPILER_WARNINGS
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using Pattern = MatchCounting::Pattern;
+
+namespace {
+
+constexpr int64_t MB = 1024 * 1024;
+
+// Spaces with "needle" at the given positions, in order. Takes no memory for its size.
+class NeedleSource final : public CByteSource
+{
+public:
+	NeedleSource(int64_t size, std::vector<int64_t> needles) : _size{ size }, _needles{ std::move(needles) } {}
+
+	int64_t size() const override { return _size; }
+	std::optional<QByteArray> read(int64_t offset, int64_t count) const override
+	{
+		// A read on another thread must not fail an assertion of the test there
+		while (blocked && offset >= blockedFrom)
+			std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+
+		largestRead = std::max<int64_t>(largestRead, count);
+		if (offset < 0 || count < 0 || offset + count > std::min<int64_t>(_size, readableSize))
+			return std::nullopt;
+
+		QByteArray bytes{ static_cast<qsizetype>(count), ' ' };
+		const QByteArray needle = QByteArrayLiteral("needle");
+		for (const int64_t position : _needles)
+		{
+			for (int64_t i = std::max(position, offset); i < std::min(position + needle.size(), offset + count); ++i)
+				bytes[static_cast<qsizetype>(i - offset)] = needle[static_cast<qsizetype>(i - position)];
+		}
+		return bytes;
+	}
+
+	std::atomic<int64_t> readableSize = std::numeric_limits<int64_t>::max();
+	mutable std::atomic<int64_t> largestRead = 0;
+	// While blocked, reads from blockedFrom on wait
+	std::atomic<bool> blocked = false;
+	int64_t blockedFrom = 0;
+
+private:
+	const int64_t _size;
+	const std::vector<int64_t> _needles;
+};
+
+CBackgroundTextSearch searchIn(std::shared_ptr<const CByteSource> source)
+{
+	return CBackgroundTextSearch{ std::move(source), CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii };
+}
+
+CBackgroundTextSearch::FindOutcome find(CBackgroundTextSearch& search, const Pattern& pattern, QTextDocument::FindFlags flags, int64_t from, bool wrapAround)
+{
+	search.startFind(pattern, flags, from, wrapAround);
+	return stepUntil([&search] { return search.continueFind(); }, [](const CBackgroundTextSearch::FindOutcome& outcome) { return outcome.result != FindResult::Searching; });
+}
+
+const QString needle = QStringLiteral("needle");
+
+} // namespace
+
+TEST_CASE("Background find goes to the nearest match and wraps around", "[backgroundsearch][find]")
+{
+	// One crosses the edge of the first block
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 100, MB - 3, 4 * MB });
+	CBackgroundTextSearch search = searchIn(source);
+
+	const auto check = [&](QTextDocument::FindFlags flags, int64_t from, FindResult result, int64_t start) {
+		INFO("From " << from);
+		const auto outcome = find(search, needle, flags, from, true);
+		CHECK(outcome.result == result);
+		CHECK(outcome.match == MatchRange{ start, 6 });
+		CHECK(!search.findInProgress());
+	};
+
+	check({}, 0, FindResult::Found, 100);
+	check({}, 100, FindResult::Found, 100);
+	check({}, 101, FindResult::Found, MB - 3);
+	check({}, MB, FindResult::Found, 4 * MB);
+	check({}, 4 * MB + 6, FindResult::FoundAfterWrapAround, 100);
+	check({}, 5 * MB, FindResult::FoundAfterWrapAround, 100);
+
+	check(QTextDocument::FindBackward, 5 * MB, FindResult::Found, 4 * MB);
+	check(QTextDocument::FindBackward, 4 * MB, FindResult::Found, MB - 3);
+	check(QTextDocument::FindBackward, MB - 2, FindResult::Found, MB - 3);
+	check(QTextDocument::FindBackward, MB - 3, FindResult::Found, 100);
+	check(QTextDocument::FindBackward, 100, FindResult::FoundAfterWrapAround, 4 * MB);
+	check(QTextDocument::FindBackward, 0, FindResult::FoundAfterWrapAround, 4 * MB);
+
+	CHECK(find(search, needle, {}, 4 * MB + 1, false).result == FindResult::NotFound);
+	CHECK(find(search, needle, QTextDocument::FindBackward, 100, false).result == FindResult::NotFound);
+	CHECK(find(search, QStringLiteral("absent"), {}, MB, true).result == FindResult::NotFound);
+	CHECK(source->largestRead < 2 * MB);
+}
+
+TEST_CASE("Background find tells why it has no match", "[backgroundsearch][find]")
+{
+	CBackgroundTextSearch empty = searchIn(std::make_shared<CByteArraySource>(QByteArray{}));
+	CHECK(find(empty, needle, {}, 0, true).result == FindResult::NotFound);
+	CHECK(find(empty, needle, QTextDocument::FindBackward, 0, true).result == FindResult::NotFound);
+
+	CBackgroundTextSearch complex = searchIn(std::make_shared<CByteArraySource>(QByteArray{ 40, 'a' } + "!"));
+	CHECK(find(complex, QRegularExpression{ QStringLiteral("(a+)+$") }, {}, 0, true).result == FindResult::GaveUp);
+
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 100, 4 * MB });
+	source->readableSize = 3 * MB;
+	CBackgroundTextSearch unreadable = searchIn(source);
+	CHECK(find(unreadable, needle, {}, 0, true).result == FindResult::Found);
+	CHECK(find(unreadable, needle, {}, 101, true).result == FindResult::ReadFailed);
+	CHECK(!unreadable.findInProgress());
+}
+
+TEST_CASE("Background count takes up where it was", "[backgroundsearch][count]")
+{
+	std::vector<int64_t> positions;
+	for (int64_t position = 10; position < 20 * MB; position += MB / 2 - 1)
+		positions.push_back(position);
+	const auto source = std::make_shared<NeedleSource>(20 * MB, positions);
+	CBackgroundTextSearch search = searchIn(source);
+
+	MatchCounting counting{ needle, {} };
+	const auto countStep = [&] {
+		search.continueCount(counting);
+		return counting.count(source->size(), std::nullopt);
+	};
+	(void)countStep();
+
+	// A find interrupts the count, and another pattern's count replaces it
+	CHECK(find(search, needle, {}, 11, true).result == FindResult::Found);
+	(void)countStep();
+	MatchCounting otherCounting{ QStringLiteral("absent"), {} };
+	search.continueCount(otherCounting);
+
+	CHECK(waitForCount(countStep).total == static_cast<int64_t>(positions.size()));
+	std::vector<int64_t> counted;
+	for (const MatchRange& match : *counting.matches)
+		counted.push_back(match.start);
+	CHECK(counted == positions);
+}
+
+TEST_CASE("Background count ends where the content cannot be read", "[backgroundsearch][count]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 100, 4 * MB });
+	source->readableSize = 3 * MB;
+	CBackgroundTextSearch search = searchIn(source);
+
+	MatchCounting counting{ needle, {} };
+	stepUntil([&] { search.continueCount(counting); return counting.readFailed; }, [](bool failed) { return failed; });
+	CHECK(counting.total == 1);
+	CHECK(counting.countedUpTo < 3 * MB);
+	search.continueCount(counting); // Does not try again
+	CHECK(counting.readFailed);
+}
+
+TEST_CASE("Background find stops and the same find started again goes on", "[backgroundsearch][find]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 4 * MB });
+	source->blockedFrom = 2 * MB;
+	source->blocked = true;
+	CBackgroundTextSearch search = searchIn(source);
+
+	search.startFind(needle, {}, 0, true);
+	search.startFind(needle, {}, 0, true); // Would wait for the blocked read if it dropped the first one
+	CHECK(search.findInProgress());
+	CHECK(search.continueFind().result == FindResult::Searching);
+
+	source->blocked = false;
+	search.stopFind();
+	CHECK(!search.findInProgress());
+	search.stopFind();
+
+	MatchCounting counting{ needle, {} };
+	CHECK(waitForCount([&] { search.continueCount(counting); return counting.count(source->size(), std::nullopt); }).total == 1);
+}
+
+static void showSized(QWidget& widget)
+{
+	widget.setAttribute(Qt::WA_DontShowOnScreen);
+	widget.resize(700, 400);
+	widget.show();
+}
+
+TEST_CASE("Hex view reads little of content of any size", "[backgroundsearch][lightningviewer]")
+{
+	// More lines than an int can count, for any number of bytes per line that fits the view
+	constexpr int64_t size = 256 * 1024 * MB;
+	const int64_t lastNeedle = size - 100;
+	const auto source = std::make_shared<NeedleSource>(size, std::vector<int64_t>{ 50, lastNeedle });
+	CLightningFastViewerWidget viewer;
+	showSized(viewer);
+	viewer.setData(source);
+	REQUIRE(viewer.searchesInBackground());
+
+	CHECK(waitForFind(viewer, viewer.find(needle)) == FindResult::Found);
+	viewer.viewport()->grab();
+	const QScrollBar& scrollBar = *viewer.verticalScrollBar();
+	CHECK(scrollBar.value() == 0);
+
+	viewer.moveToEnd();
+	viewer.viewport()->grab();
+	CHECK(scrollBar.value() == scrollBar.maximum());
+	CHECK(waitForFind(viewer, viewer.find(needle, QTextDocument::FindBackward)) == FindResult::Found);
+	CHECK(viewer.describeMatch({ lastNeedle, 6 }, 3) == MatchDescription{ QStringLiteral("offset %1").arg(lastNeedle), QStringLiteral("   needle   "), 3, 6 });
+	CHECK(scrollBar.value() > scrollBar.maximum() - 100);
+	CHECK(source->largestRead < 2 * MB);
+
+	// Too much to copy
+	QApplication::clipboard()->setText(QStringLiteral("unchanged"));
+	QKeyEvent selectAll{ QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier };
+	QApplication::sendEvent(&viewer, &selectAll);
+	QKeyEvent copy{ QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier };
+	QApplication::sendEvent(&viewer, &copy);
+	CHECK(QApplication::clipboard()->text() == QStringLiteral("unchanged"));
+	CHECK(source->largestRead < 2 * MB);
+}
+
+TEST_CASE("Hex view copies the selected bytes", "[lightningviewer]")
+{
+	CLightningFastViewerWidget viewer;
+	showSized(viewer);
+	viewer.setData(QByteArray{ "\x01" "Ab\xFF", 4 });
+	QKeyEvent selectAll{ QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier };
+	QApplication::sendEvent(&viewer, &selectAll);
+	QKeyEvent copy{ QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier };
+	QApplication::sendEvent(&viewer, &copy);
+	CHECK(QApplication::clipboard()->text() == QStringLiteral("01 41 62 FF"));
+}
+
+namespace {
+
+// A hex view of the source with a find bar that has the pattern "needle"
+struct HexViewHost
+{
+	explicit HexViewHost(std::shared_ptr<const CByteSource> source)
+	{
+		auto* const layout = new QVBoxLayout{ &host };
+		layout->addWidget(view, 1);
+		layout->addWidget(bar);
+		showSized(host);
+		view->setData(std::move(source));
+		auto searchInterface = std::make_unique<CLightningFastViewerSearchInterface>(*view);
+		_searchInterface = searchInterface.get();
+		bar->setSearchInterface(std::move(searchInterface));
+		bar->findChild<QComboBox*>()->setEditText(needle);
+	}
+
+	[[nodiscard]] bool showsLabel(const QString& text) const
+	{
+		return std::ranges::any_of(bar->findChildren<QLabel*>(), [&text](const QLabel* label) { return label->text() == text; });
+	}
+
+	void waitForLabel(const QString& text) const
+	{
+		INFO(text);
+		stepUntil([&] { QApplication::processEvents(); return showsLabel(text); }, [](bool shown) { return shown; });
+	}
+
+	void findNext() const { bar->findActions().at(1)->trigger(); }
+	// As a click on its scroll bar mark does
+	void pickMatch(MatchRange match) const { _searchInterface->pickMatch(match); }
+
+	QWidget host;
+	CLightningFastViewerWidget* const view = new CLightningFastViewerWidget;
+	CFindBar* const bar = new CFindBar{ {}, {} };
+
+private:
+	CFindBar::SearchInterface* _searchInterface = nullptr; // Owned by the bar
+};
+
+} // namespace
+
+TEST_CASE("Find bar follows a search in the background", "[backgroundsearch][findbar]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 100, 3 * MB, 4 * MB });
+	const HexViewHost window{ source };
+
+	window.findNext();
+	window.waitForLabel(QStringLiteral("1/3"));
+	window.findNext(); // From the complete count
+	CHECK(window.showsLabel(QStringLiteral("2/3")));
+
+	window.bar->findChild<QComboBox*>()->setEditText(QStringLiteral("absent"));
+	window.findNext();
+	CHECK(!window.showsLabel(QStringLiteral("Not found")));
+	window.waitForLabel(QStringLiteral("Not found"));
+
+	source->readableSize = 2 * MB;
+	window.bar->findChild<QComboBox*>()->setEditText(QStringLiteral("absent again"));
+	window.findNext();
+	window.waitForLabel(QStringLiteral("The file could not be read"));
+}
+
+TEST_CASE("Find bar counts on after a read failure once the content can be read again", "[backgroundsearch][findbar]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 100, 5000, 4 * MB });
+	source->readableSize = 2 * MB;
+	const HexViewHost window{ source };
+	window.findNext();
+	window.waitForLabel(QStringLiteral("The file could not be read"));
+
+	source->readableSize = 5 * MB;
+	window.findNext();
+	window.waitForLabel(QStringLiteral("2/3"));
+	CHECK(!window.showsLabel(QStringLiteral("The file could not be read")));
+}
+
+TEST_CASE("A picked match ends the search in the background and Find leaves it going", "[backgroundsearch][findbar]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 100, 5000, 4 * MB });
+	source->blockedFrom = 2 * MB;
+	const HexViewHost window{ source };
+	window.view->selectMatch({ 5000, 6 });
+	source->blocked = true;
+	window.findNext();
+	QApplication::processEvents();
+
+	window.bar->findActions().at(0)->trigger();
+	source->blocked = false;
+	if (GENERATE(false, true))
+	{
+		window.pickMatch({ 100, 6 });
+		window.waitForLabel(QStringLiteral("1/3"));
+	}
+	else
+		window.waitForLabel(QStringLiteral("3/3"));
+}
+
+TEST_CASE("Esc stops a search in the background and then hides the find bar", "[backgroundsearch][findbar]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{ 4 * MB });
+	source->blockedFrom = 2 * MB;
+	source->blocked = true;
+	const HexViewHost window{ source };
+	const auto pressEsc = [&window] {
+		QKeyEvent press{ QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier };
+		QApplication::sendEvent(window.host.window(), &press);
+	};
+
+	window.findNext();
+	QApplication::processEvents();
+	source->blocked = false; // Stopping waits for the read
+	pressEsc();
+	CHECK(window.bar->isVisible());
+	CHECK(window.view->findProgress() == 0.0);
+
+	pressEsc();
+	CHECK(!window.bar->isVisible());
+
+	// The content can change during a search once the bar's interface is gone, as the text viewer does it
+	window.findNext();
+	window.bar->setSearchInterface(nullptr);
+	window.view->setText(QStringLiteral("text"));
+	QApplication::processEvents();
+	CHECK(!window.view->searchesInBackground());
+}

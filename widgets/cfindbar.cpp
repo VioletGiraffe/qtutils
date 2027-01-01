@@ -31,7 +31,13 @@ RESTORE_COMPILER_WARNINGS
 
 static constexpr QMargins barMargins{ 8, 4, 8, 4 };
 static constexpr std::chrono::milliseconds countStepBudget{ 150 }; // The longest a count holds up the window's events
-static constexpr std::chrono::milliseconds countProgressDelay{ 500 }; // A shorter count finishes without showing its progress
+static constexpr std::chrono::milliseconds backgroundPollInterval{ 30 };
+static constexpr std::chrono::milliseconds progressDelay{ 500 }; // A shorter search or count finishes without showing its progress
+
+static QString readFailedMessage()
+{
+	return CFindBar::tr("The file could not be read");
+}
 
 CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 	QFrame(parent),
@@ -113,7 +119,7 @@ CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 	// A shown count belongs to the pattern and options in the bar.
 	// A running count applies the box at its next step; a stopped one takes a single step, without resuming.
 	connect(_highlightAllBox, &QCheckBox::toggled, this, [this] {
-		if (!_countLabel->text().isEmpty() && !_countTimer->isActive())
+		if (!_countLabel->text().isEmpty() && !_searchTimer->isActive())
 			showMatchCount(countMatchesUntil(QDeadlineTimer{}));
 	});
 
@@ -131,10 +137,13 @@ CFindBar::CFindBar(const Keys& keys, QString settingsRootKey, QWidget* parent) :
 	});
 	connect(_patternBox, &QComboBox::editTextChanged, this, &CFindBar::clearStatus);
 
-	// Each step returns to the event loop, which handles the window's events before the next one: a zero timer waits for them
-	_countTimer = new QTimer{ this };
-	_countTimer->setInterval(0);
-	connect(_countTimer, &QTimer::timeout, this, [this] { continueMatchCount(QDeadlineTimer{ countStepBudget }); });
+	_searchTimer = new QTimer{ this };
+	connect(_searchTimer, &QTimer::timeout, this, [this] {
+		if (_pendingFind)
+			continueFind();
+		else
+			continueMatchCount(QDeadlineTimer{ countStepBudget });
+	});
 
 	hide();
 }
@@ -144,7 +153,17 @@ void CFindBar::setSearchInterface(std::unique_ptr<SearchInterface> searchInterfa
 	clearStatus();
 	_searchInterface = std::move(searchInterface);
 	if (_searchInterface)
-		_searchInterface->setOnMatchPicked([this] { showMatchCount(countMatchesUntil(QDeadlineTimer{})); }); // Numbers the picked match
+	{
+		_searchInterface->setOnMatchPicked([this] {
+			if (_pendingFind)
+			{
+				stopSearch(); // Its result would replace the picked match
+				updateMatchCount();
+			}
+			else
+				showMatchCount(countMatchesUntil(QDeadlineTimer{})); // Numbers the picked match
+		});
+	}
 }
 
 void CFindBar::SearchInterface::pickMatch(MatchRange match)
@@ -180,6 +199,8 @@ void CFindBar::showMatchesInPlace()
 {
 	if (!_searchInterface || _patternBox->currentText().isEmpty())
 		return;
+	if (_pendingFind) // It shows the matches once it is done
+		return;
 
 	_statusLabel->clear();
 	setPatternErrorTint(false);
@@ -192,7 +213,7 @@ void CFindBar::clearStatus()
 	if (_matchesPopup) // It lists the matches being cleared
 		_matchesPopup->close();
 
-	stopMatchCount();
+	stopSearch();
 	clearMatchCount();
 	_statusLabel->clear();
 	setPatternErrorTint(false);
@@ -216,8 +237,8 @@ bool CFindBar::eventFilter(QObject* watched, QEvent* event)
 	// An accepted ShortcutOverride keeps the key from the window's shortcuts and delivers it as a KeyPress
 	if (type == QEvent::KeyPress)
 	{
-		if (_countTimer->isActive())
-			stopMatchCount();
+		if (_searchTimer->isActive())
+			stopSearch();
 		else
 			deactivate();
 	}
@@ -283,10 +304,33 @@ void CFindBar::findMatch(bool backward)
 	if (_searchInterface)
 		result = _regexBox->isChecked() ? _searchInterface->find(QRegularExpression{ pattern }, flags) : _searchInterface->find(pattern, flags);
 
+	handleFindResult(result, backward);
+}
+
+void CFindBar::handleFindResult(FindResult result, bool backward)
+{
+	if (_pendingFind && result != FindResult::Searching) // The result made it obsolete
+	{
+		_searchInterface->stopFind();
+		_pendingFind.reset();
+	}
+
 	switch (result)
 	{
+	case FindResult::Searching:
+		_statusLabel->clear();
+		setPatternErrorTint(false);
+		if (!_pendingFind) // Else it goes on with its progress shown, as with Find Next held down
+			startSearchTimer();
+		_pendingFind = PendingFind{ .backward = backward };
+		return;
+	case FindResult::ReadFailed:
+		stopSearch();
+		_statusLabel->setText(readFailedMessage());
+		return;
 	case FindResult::NotFound:
 	case FindResult::GaveUp:
+		stopSearch();
 		showNotFound(result == FindResult::GaveUp);
 		return;
 	case FindResult::FoundAfterWrapAround:
@@ -299,6 +343,19 @@ void CFindBar::findMatch(bool backward)
 	}
 
 	updateMatchCount();
+}
+
+void CFindBar::continueFind()
+{
+	const FindResult result = _searchInterface->continueFind();
+	if (result != FindResult::Searching)
+	{
+		const bool backward = std::exchange(_pendingFind, std::nullopt)->backward;
+		stopSearch(); // The count that follows is timed anew
+		handleFindResult(result, backward);
+	}
+	else if (progressDue())
+		showProgress(tr("Searching: %1% ● Esc to stop").arg(static_cast<int>(_searchInterface->findProgress() * 100)));
 }
 
 bool CFindBar::showInvalidPatternError()
@@ -343,19 +400,31 @@ void CFindBar::showWrapAroundNotice(bool backward)
 
 	const QString message = backward ? tr("Search restarted from the bottom") : tr("Search restarted from the top");
 	wrapAroundNotice->showMessage(QStringLiteral("↻  ") + message, contentArea());
-	_countProgressShown = false;
+	_progressShown = false;
 }
 
-void CFindBar::showCountProgress(const MatchCount& count)
+bool CFindBar::progressDue() const
+{
+	return _searchElapsed.durationElapsed() >= progressDelay && (_progressShown || !_notice || !_notice->isVisible());
+}
+
+void CFindBar::showProgress(const QString& message)
 {
 	CFadingNotice* const progressNotice = notice();
 	if (!progressNotice)
 		return;
 
-	const int64_t percent = count.contentSize > 0 ? count.scanned * 100 / count.contentSize : 0;
-	const QString message = tr("Counting matches: %1% ● %2 found ● Esc to stop").arg(percent).arg(QLocale{}.toString(static_cast<qlonglong>(count.total)));
 	progressNotice->showMessage(message, contentArea(), CFadingNotice::Duration::UntilHidden);
-	_countProgressShown = true;
+	_progressShown = true;
+}
+
+void CFindBar::hideProgress()
+{
+	if (!_progressShown)
+		return;
+
+	_notice->hide();
+	_progressShown = false;
 }
 
 QRect CFindBar::contentArea() const
@@ -442,11 +511,18 @@ void CFindBar::clearMatchCount()
 void CFindBar::showMatchCount(const MatchCount& count)
 {
 	_matchCount = count;
-	const QString number = count.number > 0 ? QString::number(count.number) : QStringLiteral("?");
-	_countLabel->setText(QStringLiteral("%1/%2%3").arg(number, QString::number(count.total), count.complete() ? QString{} : QStringLiteral("+")));
+	if (count.total == 0 && !count.complete()) // A count in the background has nothing yet when it starts
+		_countLabel->clear();
+	else
+	{
+		const QString number = count.number > 0 ? QString::number(count.number) : QStringLiteral("?");
+		_countLabel->setText(QStringLiteral("%1/%2%3").arg(number, QString::number(count.total), count.complete() ? QString{} : QStringLiteral("+")));
+	}
 	// The list covers the whole content only once the count does
 	_listMatchesButton->setEnabled(count.stored > 0 && count.complete());
-	if (count.gaveUp)
+	if (count.readFailed)
+		_statusLabel->setText(readFailedMessage());
+	else if (count.gaveUp)
 		_statusLabel->setText(tr("Matches may be missing: the regex may be too complex"));
 	else if (count.stored < count.total)
 		_statusLabel->setText(tr("Only the first %1 matches are highlighted and listed").arg(QLocale{}.toString(static_cast<qlonglong>(count.stored))));
@@ -475,29 +551,38 @@ void CFindBar::continueMatchCount(QDeadlineTimer deadline)
 
 	if (count.complete())
 	{
-		stopMatchCount();
+		stopSearch();
 		if (count.total == 0 && count.gaveUp)
 			clearMatchCount(); // Find may have found a match that the count did not get to: the status set above is true either way
 		else if (count.total == 0)
 			showNotFound(false);
 	}
-	else if (!_countTimer->isActive())
+	else if (count.readFailed)
+		stopSearch();
+	else if (!_searchTimer->isActive())
+		startSearchTimer();
+	else if (progressDue())
 	{
-		_countElapsed.start();
-		_countTimer->start();
+		const int64_t percent = count.contentSize > 0 ? count.scanned * 100 / count.contentSize : 0;
+		showProgress(tr("Counting matches: %1% ● %2 found ● Esc to stop").arg(percent).arg(QLocale{}.toString(static_cast<qlonglong>(count.total))));
 	}
-	// Not over a wrap-around notice: that one stays until it fades
-	else if (_countElapsed.durationElapsed() >= countProgressDelay && (_countProgressShown || !_notice || !_notice->isVisible()))
-		showCountProgress(count);
 }
 
-void CFindBar::stopMatchCount()
+void CFindBar::startSearchTimer()
 {
-	_countTimer->stop();
-	if (_countProgressShown)
+	// Each step returns to the event loop, which handles the window's events before the next one: a zero timer waits for them
+	_searchTimer->start(_searchInterface->searchesInBackground() ? backgroundPollInterval : std::chrono::milliseconds{ 0 });
+	_searchElapsed.start();
+}
+
+void CFindBar::stopSearch()
+{
+	_searchTimer->stop();
+	hideProgress();
+	if (_pendingFind)
 	{
-		_notice->hide();
-		_countProgressShown = false;
+		_searchInterface->stopFind();
+		_pendingFind.reset();
 	}
 }
 

@@ -18,7 +18,9 @@ RESTORE_COMPILER_WARNINGS
 
 // GaveUp: not found, but the regex search failed on a part of the content, so there may be matches.
 //   The regex is too complex for that part, or the text is not valid UTF-16.
-enum class FindResult { NotFound, Found, FoundAfterWrapAround, GaveUp };
+// ReadFailed: a part of the content could not be read before a match was found.
+// Searching: the search goes on in the background; the result comes later.
+enum class FindResult { NotFound, Found, FoundAfterWrapAround, GaveUp, ReadFailed, Searching };
 
 [[nodiscard]] constexpr bool isFound(FindResult result)
 {
@@ -46,6 +48,7 @@ struct MatchCount
 	int64_t scanned = 0; // Every match starting before this position is counted
 	int64_t contentSize = 0;
 	bool gaveUp = false; // The regex search failed on a part of the content, as in FindResult::GaveUp: matches may be missing
+	bool readFailed = false; // The content could not be read past 'scanned': the count ends there
 
 	// Until then 'total' is a lower bound
 	[[nodiscard]] bool complete() const { return scanned >= contentSize; }
@@ -79,6 +82,7 @@ struct MatchCounting
 	int64_t total = 0;
 	int64_t countedUpTo = 0; // Every match starting before this position is counted, unless the count gave up
 	bool gaveUp = false; // As in MatchCount
+	bool readFailed = false; // As in MatchCount
 };
 
 // 'rx' with the case sensitivity FindCaseSensitively sets, as QTextDocument::find() applies it
@@ -107,6 +111,8 @@ struct MatchDescription
 	QString excerpt; // The match with some of its line around it
 	int64_t matchStart = 0; // In 'excerpt'
 	int64_t matchLength = 0;
+
+	[[nodiscard]] bool operator==(const MatchDescription&) const = default;
 };
 
 // An excerpt split around its match, on one line: tabs, line breaks and control characters are spaces

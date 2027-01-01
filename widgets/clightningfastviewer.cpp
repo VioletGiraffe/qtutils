@@ -1,6 +1,9 @@
 #include "clightningfastviewer.h"
+#include "cfadingnotice.h"
 #include "searchmatchstyle.h"
 #include "assert/advanced_assert.h"
+#include "text/cbackgroundtextsearch.h"
+#include "text/cbytesource.h"
 #include "text/ctextmatcher.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -31,6 +34,10 @@ using GlyphSubstitution::isPrintableAscii;
 
 static constexpr char hexChars[] = "0123456789ABCDEF";
 static constexpr int autoScrollIntervalMs = 50;
+// Below the limit of int, so that adding a few pages to the scroll bar's value cannot overflow
+static constexpr int maxScrollSteps = std::numeric_limits<int>::max() - 1'000'000;
+// Bytes or characters that one copy may put on the clipboard
+static constexpr qsizetype maxCopiedSize = 64 * 1024 * 1024;
 // Characters between the column checkpoints of a line
 static constexpr qsizetype columnCheckpointInterval = 4096;
 
@@ -183,10 +190,18 @@ CLightningFastViewerWidget::CLightningFastViewerWidget(QWidget* parent)
 	_scrollBarMarks = new CScrollBarMarks{ *verticalScrollBar(), [this](int64_t offset) { return static_cast<double>(lineOfOffset(offset)) / qMax<qsizetype>(totalLines(), 1); }, SearchMatchStyle::scrollBarMarks };
 }
 
+CLightningFastViewerWidget::~CLightningFastViewerWidget() = default;
+
 void CLightningFastViewerWidget::setData(const QByteArray& bytes)
 {
+	setData(std::make_shared<const CByteArraySource>(bytes));
+}
+
+void CLightningFastViewerWidget::setData(std::shared_ptr<const CByteSource> bytes)
+{
 	_mode = Mode::Hex;
-	_data = bytes;
+	_backgroundSearch = std::make_unique<CBackgroundTextSearch>(bytes, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii);
+	_bytes = std::move(bytes);
 	_text.clear();
 	_logicalLineCount = 0;
 
@@ -197,7 +212,8 @@ void CLightningFastViewerWidget::setText(const QString& text)
 {
 	_mode = Mode::Text;
 	_text = text;
-	_data.clear();
+	_backgroundSearch.reset();
+	_bytes.reset();
 
 	// The largest number the labels will show. Counted here rather than while indexing: the index is built to a wrap width the label column takes its share of.
 	// Counted as char16_t, not QChar: std::count only takes its vectorized path over integral elements.
@@ -237,8 +253,7 @@ void CLightningFastViewerWidget::contentChanged()
 
 	// Keyboard navigation never sets a region, so copying has to find a usable one from the start
 	_selection = Selection{ .region = (_mode == Mode::Hex) ? Region::Hex : Region::Ascii };
-	_hexSearchText.clear();
-	_foldedData.clear();
+	_shownBytes = {};
 	_matchCounting.reset();
 	_currentMatch.reset();
 	_scrollBarMarks->setMarks(nullptr, std::nullopt);
@@ -261,7 +276,7 @@ void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 	QPainter painter(viewport());
 	painter.setFont(_paintFont);
 
-	const qsizetype firstLine = verticalScrollBar()->value();
+	const qsizetype firstLine = firstVisibleLine();
 	const qsizetype lastLine = qMin(firstLine + visibleLines() + 2, totalLines());
 
 	const std::optional<MatchRange> match = markedMatch();
@@ -272,17 +287,26 @@ void CLightningFastViewerWidget::paintEvent(QPaintEvent*)
 		painter.fillRect(0, static_cast<int>(matchLine - firstLine) * _lineHeight, viewport()->width(), _lineHeight, SearchMatchStyle::currentLineBand(palette().color(QPalette::Base)));
 
 	int y = 0;
-	if (_mode == Mode::Hex)
-	{
-		const HexColors colors = hexColors(palette());
-		for (qsizetype line = firstLine; line < lastLine; ++line, y += _lineHeight)
-			drawHexLine(painter, colors, line * _bytesPerLine, y);
-	}
-	else
+	if (_mode == Mode::Text)
 	{
 		const TextColors colors = textColors(palette());
 		for (qsizetype line = firstLine; line < lastLine; ++line, y += _lineHeight)
 			drawTextLine(painter, colors, line, y);
+	}
+	else if (firstLine < lastLine)
+	{
+		const HexColors colors = hexColors(palette());
+		const qsizetype firstByte = firstLine * _bytesPerLine;
+		if (const std::optional<QByteArray>& bytes = bytesToShow(firstByte, qMin(lastLine * _bytesPerLine, contentSize()) - firstByte))
+		{
+			for (qsizetype line = firstLine; line < lastLine; ++line, y += _lineHeight)
+				drawHexLine(painter, colors, QByteArrayView{ *bytes }.sliced((line - firstLine) * _bytesPerLine), line * _bytesPerLine, y);
+		}
+		else
+		{
+			painter.setPen(palette().color(QPalette::Text));
+			painter.drawText(viewport()->rect(), Qt::AlignCenter, tr("The file could not be read"));
+		}
 	}
 
 	if (match && match->length > 0)
@@ -525,10 +549,10 @@ void CLightningFastViewerWidget::mouseDoubleClickEvent(QMouseEvent* event)
 		{
 			const Region region = selectionRegionAtPos(event->pos());
 			const qsizetype offset = hexPosToOffset(event->pos(), region);
-			if (offset >= 0 && offset < _data.size())
+			if (offset >= 0 && offset < contentSize())
 			{
 				const qsizetype lineStart = (offset / _bytesPerLine) * _bytesPerLine;
-				_selection.selectRange(lineStart, qMin(_bytesPerLine, _data.size() - lineStart), region);
+				_selection.selectRange(lineStart, qMin(_bytesPerLine, contentSize() - lineStart), region);
 				_dragPos = event->pos();
 				_dragging = true;
 				viewport()->update();
@@ -575,7 +599,7 @@ void CLightningFastViewerWidget::keyPressEvent(QKeyEvent* event)
 		return;
 	}
 
-	const qsizetype maxOffset = (_mode == Mode::Hex) ? _data.size() - 1 : _text.size() - 1;
+	const qsizetype maxOffset = contentSize() - 1;
 	if (maxOffset < 0) // Empty content
 	{
 		QAbstractScrollArea::keyPressEvent(event);
@@ -675,14 +699,31 @@ qsizetype CLightningFastViewerWidget::totalLines() const
 {
 	if (_mode == Mode::Hex)
 	{
-		if (_data.isEmpty())
-			return 0;
-		return (_data.size() + _bytesPerLine - 1) / _bytesPerLine;
+		return (contentSize() + _bytesPerLine - 1) / _bytesPerLine;
 	}
 	else
 	{
 		return _lineOffsets.empty() ? 0 : static_cast<qsizetype>(_lineOffsets.size()) - 1; // The last entry is the end sentinel
 	}
+}
+
+qsizetype CLightningFastViewerWidget::firstVisibleLine() const
+{
+	return verticalScrollBar()->value() * _linesPerScrollStep;
+}
+
+void CLightningFastViewerWidget::scrollToFirstLine(qsizetype line)
+{
+	// The scroll bar bounds its value only after the conversion to int
+	verticalScrollBar()->setValue(static_cast<int>(std::clamp<qsizetype>(line / _linesPerScrollStep, 0, verticalScrollBar()->maximum())));
+}
+
+const std::optional<QByteArray>& CLightningFastViewerWidget::bytesToShow(qsizetype offset, qsizetype count)
+{
+	if (_shownBytes.offset != offset || _shownBytes.count != count)
+		_shownBytes = { .offset = offset, .count = count, .bytes = _bytes->read(offset, count) };
+
+	return _shownBytes.bytes;
 }
 
 int CLightningFastViewerWidget::visibleLines() const
@@ -693,7 +734,7 @@ int CLightningFastViewerWidget::visibleLines() const
 void CLightningFastViewerWidget::calculateHexLayout()
 {
 	// Sized for the last byte's offset rather than the last line's: _bytesPerLine is derived from this count
-	_nDigits = decimalDigits(_data.size() - 1);
+	_nDigits = decimalDigits(contentSize() - 1);
 	_lineLabelColumnWidth = lineLabelColumnWidth(_nDigits + Layout::OFFSET_SUFFIX_CHARS, _charWidth);
 
 	const int availableWidth = visibleContentWidth();
@@ -763,16 +804,12 @@ int CLightningFastViewerWidget::hexColumnX(qsizetype byteInLine) const
 	return static_cast<int>(byteInLine * Layout::HEX_CHARS_PER_BYTE + byteInLine / Layout::HEX_BYTES_PER_GROUP) * _charWidth;
 }
 
-void CLightningFastViewerWidget::drawHexLine(QPainter& painter, const HexColors& colors, qsizetype offset, int y)
+void CLightningFastViewerWidget::drawHexLine(QPainter& painter, const HexColors& colors, QByteArrayView bytes, qsizetype offset, int y)
 {
-	if (offset >= _data.size())
-		return;
-
 	const int originX = contentOriginX();
 	const int baseline = y + _fontMetrics.ascent();
 
-	const qsizetype lineBytes = qMin(static_cast<qsizetype>(_bytesPerLine), _data.size() - offset);
-	const char* const dataPtr = _data.constData(); // QByteArray::operator[] is the detaching overload here
+	const qsizetype lineBytes = qMin(_bytesPerLine, bytes.size());
 
 	painter.setPen(colors.separator);
 	painter.drawText(originX + _asciiStart - _charWidth * Layout::HEX_ASCII_SEPARATOR_CHARS, baseline, QStringLiteral("|"));
@@ -800,7 +837,7 @@ void CLightningFastViewerWidget::drawHexLine(QPainter& painter, const HexColors&
 	const auto paintColumn = [&](auto&& columnX, auto&& appendByte) {
 		for (qsizetype i = 0; i < lineBytes; ++i)
 		{
-			const uint8_t byte = static_cast<uint8_t>(dataPtr[offset + i]);
+			const uint8_t byte = static_cast<uint8_t>(bytes[i]);
 			const Highlight highlight = highlightAt(offset + i);
 			const QColor color = highlight == Highlight::None ? colors.forByte(byte) : colors.highlights.text(highlight);
 
@@ -964,8 +1001,14 @@ void CLightningFastViewerWidget::updateLayoutAndScrollBars()
 	if (_mode == Mode::Hex)
 		calculateHexLayout();
 
-	verticalScrollBar()->setRange(0, static_cast<int>(qMax<qsizetype>(0, totalLines() - visibleLines())));
-	verticalScrollBar()->setPageStep(visibleLines());
+	// A scroll bar's range is an int: in content of more lines than that, a step is several lines.
+	// Scrolling reaches every line as long as a step is no more than the view shows: for hundreds of GB.
+	const qsizetype topLine = firstVisibleLine();
+	const qsizetype lastTopLine = qMax<qsizetype>(0, totalLines() - visibleLines());
+	_linesPerScrollStep = lastTopLine / maxScrollSteps + 1;
+	verticalScrollBar()->setRange(0, static_cast<int>((lastTopLine + _linesPerScrollStep - 1) / _linesPerScrollStep));
+	scrollToFirstLine(topLine); // The same line, should _linesPerScrollStep have changed
+	verticalScrollBar()->setPageStep(static_cast<int>(visibleLines() / _linesPerScrollStep));
 	verticalScrollBar()->setSingleStep(1);
 
 	const qsizetype contentWidth = (_mode == Mode::Hex)
@@ -1000,10 +1043,7 @@ CLightningFastViewerWidget::Region CLightningFastViewerWidget::selectionRegionAt
 
 qsizetype CLightningFastViewerWidget::hexPosToOffset(const QPoint& pos, Region region) const
 {
-	if (_data.isEmpty())
-		return -1;
-
-	const int line = (pos.y() / _lineHeight) + verticalScrollBar()->value();
+	const qsizetype line = pos.y() / _lineHeight + firstVisibleLine();
 	if (line < 0 || line >= totalLines())
 		return -1;
 
@@ -1031,12 +1071,12 @@ qsizetype CLightningFastViewerWidget::hexPosToOffset(const QPoint& pos, Region r
 	}
 
 	qsizetype offset = lineOffset + byteInLine;
-	return qMin(offset, (qsizetype)_data.size() - 1);
+	return qMin(offset, contentSize() - 1);
 }
 
 qsizetype CLightningFastViewerWidget::textPosToOffset(const QPoint& pos) const
 {
-	const qsizetype line = pos.y() / _lineHeight + verticalScrollBar()->value();
+	const qsizetype line = pos.y() / _lineHeight + firstVisibleLine();
 	if (line < 0 || line >= totalLines())
 		return -1;
 
@@ -1122,9 +1162,9 @@ void CLightningFastViewerWidget::scrollToMatch(MatchRange match)
 	if (line < 0)
 		return;
 
-	const int firstVisibleLine = verticalScrollBar()->value();
-	if (line < firstVisibleLine || line >= firstVisibleLine + visibleLines())
-		verticalScrollBar()->setValue(static_cast<int>(line - SearchMatchStyle::contextAbove(visibleLines())));
+	const qsizetype firstLine = firstVisibleLine();
+	if (line < firstLine || line >= firstLine + visibleLines())
+		scrollToFirstLine(line - SearchMatchStyle::contextAbove(visibleLines()));
 
 	if (_mode == Mode::Hex)
 		return; // The hex layout is fitted to the viewport width
@@ -1149,11 +1189,11 @@ void CLightningFastViewerWidget::ensureVisible(qsizetype offset)
 	if (line < 0)
 		return;
 
-	const int firstVisibleLine = verticalScrollBar()->value();
-	if (line < firstVisibleLine)
-		verticalScrollBar()->setValue(static_cast<int>(line));
-	else if (line >= firstVisibleLine + visibleLines())
-		verticalScrollBar()->setValue(static_cast<int>(line - visibleLines() + 1));
+	const qsizetype firstLine = firstVisibleLine();
+	if (line < firstLine)
+		scrollToFirstLine(line);
+	else if (line >= firstLine + visibleLines())
+		scrollToFirstLine(line - visibleLines() + _linesPerScrollStep);
 
 	if (_mode == Mode::Hex)
 		return; // The hex layout is fitted to the viewport width, so there is nothing to scroll to horizontally
@@ -1174,6 +1214,11 @@ void CLightningFastViewerWidget::copySelection(Region format)
 
 	const qsizetype start = _selection.first();
 	const qsizetype count = _selection.count();
+	if (count > maxCopiedSize)
+	{
+		showNotice(tr("Too much to copy: the limit is %1 MB").arg(maxCopiedSize / (1024 * 1024)));
+		return;
+	}
 
 	if (_mode == Mode::Text)
 	{
@@ -1181,7 +1226,13 @@ void CLightningFastViewerWidget::copySelection(Region format)
 		return;
 	}
 
-	const char* const bytes = _data.constData(); // QByteArray::operator[] is the detaching overload here
+	const std::optional<QByteArray> selectedBytes = _bytes->read(start, count);
+	if (!selectedBytes)
+	{
+		showNotice(tr("The file could not be read"));
+		return;
+	}
+	const QByteArrayView bytes{ *selectedBytes };
 
 	if (format == Region::Hex)
 	{
@@ -1189,7 +1240,7 @@ void CLightningFastViewerWidget::copySelection(Region format)
 		hexStr.reserve(count * Layout::HEX_CHARS_PER_BYTE);
 		for (qsizetype i = 0; i < count; ++i)
 		{
-			const uint8_t byte = static_cast<uint8_t>(bytes[start + i]);
+			const uint8_t byte = static_cast<uint8_t>(bytes[i]);
 			if (i > 0)
 				hexStr += ' ';
 			hexStr += QChar(hexChars[byte >> 4]);
@@ -1205,11 +1256,18 @@ void CLightningFastViewerWidget::copySelection(Region format)
 		asciiStr.reserve(count);
 		for (qsizetype i = 0; i < count; ++i)
 		{
-			const uint8_t byte = static_cast<uint8_t>(bytes[start + i]);
+			const uint8_t byte = static_cast<uint8_t>(bytes[i]);
 			asciiStr += isPrintableAscii(byte) ? QChar(byte) : QChar('.');
 		}
 		QApplication::clipboard()->setText(asciiStr);
 	}
+}
+
+void CLightningFastViewerWidget::showNotice(const QString& message)
+{
+	if (!_notice)
+		_notice = new CFadingNotice{ this };
+	_notice->showMessage(message, viewport()->geometry());
 }
 
 void CLightningFastViewerWidget::selectAll()
@@ -1451,94 +1509,18 @@ void CLightningFastViewerWidget::moveToEnd()
 
 void CLightningFastViewerWidget::moveCursorTo(qsizetype offset)
 {
+	if (contentSize() == 0)
+		return;
+
 	_selection.placeCursor(offset);
 	ensureVisible(offset);
 	viewport()->update();
 }
 
-// Both ASCII and Latin-1 upper-case letters fold by the same bit, so this matches what QString case-insensitive comparison does over Latin-1
-static constexpr char foldByte(char c)
-{
-	const uint8_t byte = static_cast<uint8_t>(c);
-	const bool isUpper = (byte >= 'A' && byte <= 'Z') || (byte >= 0xC0 && byte <= 0xDE && byte != 0xD7);
-	return isUpper ? static_cast<char>(byte + 0x20) : c;
-}
-
-// Folded copy of the same length, so a match offset in it is a match offset in the original
-static QByteArray foldedBytes(const QByteArray& bytes)
-{
-	QByteArray folded;
-	folded.resize(bytes.size());
-	std::transform(bytes.cbegin(), bytes.cend(), folded.begin(), foldByte);
-
-	return folded;
-}
-
-// Bytes are classified as ASCII: a hex view carries no encoding, so counting 0xC0 to 0xFF as letters would be a guess
-static bool isWordCharAt(const QByteArray& haystack, qsizetype at)
-{
-	const uint8_t byte = static_cast<uint8_t>(haystack[at]);
-	return (byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z');
-}
-
-// True when nothing word-like abuts the match on either side
-static bool isWholeWordMatch(const QByteArray& haystack, qsizetype pos, qsizetype len)
-{
-	return (pos == 0 || !isWordCharAt(haystack, pos - 1))
-		&& (pos + len >= haystack.size() || !isWordCharAt(haystack, pos + len));
-}
-
-// The two below match only the exact bytes: QByteArray has no case-insensitive search, so a caller wanting one folds both sides first
-
-// First match lying entirely in [from, end)
-static qsizetype indexOfWithin(const QByteArray& haystack, const QByteArray& needle, qsizetype from, qsizetype end)
-{
-	return QByteArrayView{ haystack }.first(end).indexOf(needle, from);
-}
-
-// Last match starting in [begin, from]. Requires from >= begin: a negative offset would search from the end.
-static qsizetype lastIndexOfWithin(const QByteArray& haystack, const QByteArray& needle, qsizetype begin, qsizetype from)
-{
-	const qsizetype matchPos = QByteArrayView{ haystack }.sliced(begin).lastIndexOf(needle, from - begin);
-	return matchPos < 0 ? -1 : begin + matchPos;
-}
-
-// The literal counts search this much between two checks of the deadline
+// The count of a literal searches this much between two checks of the deadline
 static constexpr qsizetype countChunkSize = 1 << 20;
 
-// Counts on from 'from' as a forward find() steps: past each counted match, one position past each one that is not a whole word.
-// Searches in chunks, checking the deadline between them. Returns the offset counting stopped at: haystack.size() when done.
-template <typename OnMatch>
-static qsizetype countByteMatches(const QByteArray& haystack, const QByteArray& needle, qsizetype from, bool wholeWords, OnMatch onMatch, QDeadlineTimer deadline)
-{
-	while (from < haystack.size())
-	{
-		const qsizetype chunkEnd = std::min(haystack.size(), from + countChunkSize);
-		const qsizetype searchEnd = std::min(haystack.size(), chunkEnd + needle.size() - 1); // A match starting in the chunk may end past it
-		for (;;)
-		{
-			const qsizetype matchPos = indexOfWithin(haystack, needle, from, searchEnd);
-			if (matchPos < 0 || matchPos >= chunkEnd)
-				break;
-
-			if (!wholeWords || isWholeWordMatch(haystack, matchPos, needle.size()))
-			{
-				onMatch(matchPos, needle.size());
-				from = matchPos + needle.size();
-			}
-			else
-				from = matchPos + 1;
-		}
-
-		from = std::max(from, chunkEnd);
-		if (deadline.hasExpired())
-			break;
-	}
-
-	return from;
-}
-
-// As countByteMatches(), for a literal in a text
+// Counts on from 'from' in chunks, checking the deadline between them. Returns the offset counting stopped at: text.size() when done.
 static qsizetype countLiteralMatches(const CTextMatcher& matcher, const QString& text, qsizetype from, const CTextMatcher::OnMatch& onMatch, QDeadlineTimer deadline)
 {
 	while (from < text.size())
@@ -1551,28 +1533,7 @@ static qsizetype countLiteralMatches(const CTextMatcher& matcher, const QString&
 	return from;
 }
 
-// Nearest match to 'from' in the given direction, stepping one position past each match that is not a whole word if 'wholeWords' is set.
-// Only matches starting short of 'stopAt' count: below it forward, above it backward.
-static CTextMatcher::Match nearestByteMatch(const QByteArray& haystack, const QByteArray& needle, qsizetype from, qsizetype stopAt, bool backward, bool wholeWords)
-{
-	while (backward ? from > stopAt : from < stopAt)
-	{
-		const qsizetype matchPos = backward
-			? lastIndexOfWithin(haystack, needle, stopAt + 1, from)
-			: indexOfWithin(haystack, needle, from, std::min(haystack.size(), stopAt + needle.size() - 1));
-		if (matchPos < 0)
-			break;
-
-		if (!wholeWords || isWholeWordMatch(haystack, matchPos, needle.size()))
-			return { .position = matchPos, .length = needle.size() };
-
-		from = backward ? matchPos - 1 : matchPos + 1;
-	}
-
-	return {};
-}
-
-// As nearestByteMatch(), in a text
+// Nearest match to 'from' in the given direction. Only matches starting short of 'stopAt' count: below it forward, above it backward.
 static CTextMatcher::Match nearestMatch(const CTextMatcher& matcher, const QString& text, qsizetype from, qsizetype stopAt, bool backward)
 {
 	return backward ? matcher.lastMatch(text, stopAt + 1, from + 1) : matcher.firstMatch(text, from, stopAt);
@@ -1633,40 +1594,6 @@ qsizetype CLightningFastViewerWidget::searchStartOffset(bool backward, qsizetype
 	return backward ? _selection.first() - 1 : _selection.last() + 1;
 }
 
-const QString& CLightningFastViewerWidget::regexHaystack()
-{
-	if (_mode == Mode::Text)
-		return _text;
-
-	// Only a regex search needs the bytes as text, and it needs them all at once; literal search runs on _data itself
-	if (_hexSearchText.isEmpty())
-		_hexSearchText = QString::fromLatin1(_data);
-
-	return _hexSearchText;
-}
-
-const QByteArray& CLightningFastViewerWidget::foldedData()
-{
-	if (_foldedData.isEmpty())
-		_foldedData = foldedBytes(_data);
-
-	return _foldedData;
-}
-
-std::optional<CLightningFastViewerWidget::ByteSearch> CLightningFastViewerWidget::byteSearchFor(const QString& exp, QTextDocument::FindFlags options)
-{
-	// No byte can hold a character above U+00FF, and toLatin1 would fold one to '?' and match those bytes instead
-	if (std::any_of(exp.cbegin(), exp.cend(), [](QChar ch) { return ch.unicode() > 0xFF; }))
-		return std::nullopt;
-
-	// The search runs on the bytes themselves: converting the needle is free, converting the file would cost two bytes per byte on every call
-	// Folding both sides puts a case-insensitive search on QByteArray's exact search
-	// Folding is per byte, so offsets and the ASCII word classification both survive it
-	if (options & QTextDocument::FindCaseSensitively)
-		return ByteSearch{ .haystack = _data, .needle = exp.toLatin1() };
-	return ByteSearch{ .haystack = foldedData(), .needle = foldedBytes(exp.toLatin1()) };
-}
-
 template <typename SearchFrom>
 FindResult CLightningFastViewerWidget::goToNearestMatch(SearchFrom searchFrom, bool backward, bool wrapAround)
 {
@@ -1685,19 +1612,12 @@ FindResult CLightningFastViewerWidget::find(const QString& exp, QTextDocument::F
 	if (const std::optional<FindResult> result = findCountedMatch(exp, options, wrapAround))
 		return *result;
 
+	if (_mode == Mode::Hex)
+		return startBackgroundFind(exp, options, wrapAround);
+
 	const bool backward = options & QTextDocument::FindBackward;
-	if (_mode == Mode::Text)
-	{
-		const CTextMatcher matcher{ exp, options };
-		return goToNearestMatch([&](qsizetype from, qsizetype stopAt) { return nearestMatch(matcher, _text, from, stopAt, backward); }, backward, wrapAround);
-	}
-
-	const std::optional<ByteSearch> search = byteSearchFor(exp, options);
-	if (!search)
-		return FindResult::NotFound;
-
-	const bool wholeWords = options & QTextDocument::FindWholeWords;
-	return goToNearestMatch([&](qsizetype from, qsizetype stopAt) { return nearestByteMatch(search->haystack, search->needle, from, stopAt, backward, wholeWords); }, backward, wrapAround);
+	const CTextMatcher matcher{ exp, options };
+	return goToNearestMatch([&](qsizetype from, qsizetype stopAt) { return nearestMatch(matcher, _text, from, stopAt, backward); }, backward, wrapAround);
 }
 
 FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QTextDocument::FindFlags options, bool wrapAround)
@@ -1708,13 +1628,52 @@ FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QText
 	if (const std::optional<FindResult> result = findCountedMatch(withCaseSensitivity(exp, options), options, wrapAround))
 		return *result;
 
+	if (_mode == Mode::Hex)
+		return startBackgroundFind(exp, options, wrapAround);
+
 	const bool backward = options & QTextDocument::FindBackward;
 	const CTextMatcher matcher{ exp, options };
-	const QString& haystack = regexHaystack();
 
 	// The matches that a regex search for whole words steps through depend on where it starts, so after wrapping around there may be one where the first search found none
-	const auto searchFrom = [&](qsizetype from, qsizetype /*stopAt*/) { return nearestMatch(matcher, haystack, from, backward ? -1 : haystack.size(), backward); };
+	const auto searchFrom = [&](qsizetype from, qsizetype /*stopAt*/) { return nearestMatch(matcher, _text, from, backward ? -1 : _text.size(), backward); };
 	return goToNearestMatch(searchFrom, backward, wrapAround);
+}
+
+FindResult CLightningFastViewerWidget::startBackgroundFind(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags options, bool wrapAround)
+{
+	if (_matchCounting)
+		_matchCounting->readFailed = false; // The count that follows the find tries again too
+
+	const bool backward = options & QTextDocument::FindBackward;
+	// A backward match may start at searchStartOffset(), and the search takes the position it must start before
+	_backgroundSearch->startFind(pattern, options, searchStartOffset(backward, contentSize()) + (backward ? 1 : 0), wrapAround);
+	return FindResult::Searching;
+}
+
+bool CLightningFastViewerWidget::searchesInBackground() const
+{
+	return _backgroundSearch != nullptr;
+}
+
+FindResult CLightningFastViewerWidget::continueFind()
+{
+	assert_and_return_r(_backgroundSearch && _backgroundSearch->findInProgress(), FindResult::NotFound);
+
+	const auto [result, match] = _backgroundSearch->continueFind();
+	if (isFound(result))
+		setCurrentMatch(match.start, match.length);
+	return result;
+}
+
+double CLightningFastViewerWidget::findProgress() const
+{
+	return _backgroundSearch ? _backgroundSearch->findProgress() : 0.0;
+}
+
+void CLightningFastViewerWidget::stopFind()
+{
+	if (_backgroundSearch)
+		_backgroundSearch->stopFind();
 }
 
 MatchCount CLightningFastViewerWidget::countMatches(const QString& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
@@ -1723,21 +1682,11 @@ MatchCount CLightningFastViewerWidget::countMatches(const QString& exp, QTextDoc
 		return MatchCount{};
 
 	MatchCounting& counting = matchCountingFor(exp, options);
-	if (_mode == Mode::Text)
-	{
-		const CTextMatcher matcher{ exp, options };
-		return continueMatchCount(counting, [&](qsizetype from, auto onMatch) { return countLiteralMatches(matcher, _text, from, onMatch, deadline); });
-	}
+	if (_mode == Mode::Hex)
+		return continueBackgroundCount(counting);
 
-	const std::optional<ByteSearch> search = byteSearchFor(exp, options);
-	if (!search)
-	{
-		counting.countedUpTo = contentSize(); // 'exp' cannot occur in the content
-		return matchCountOf(counting);
-	}
-
-	const bool wholeWords = options & QTextDocument::FindWholeWords;
-	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) { return countByteMatches(search->haystack, search->needle, from, wholeWords, onMatch, deadline); });
+	const CTextMatcher matcher{ exp, options };
+	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) { return countLiteralMatches(matcher, _text, from, onMatch, deadline); });
 }
 
 MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
@@ -1745,17 +1694,32 @@ MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& ex
 	if (!exp.isValid() || exp.pattern().isEmpty())
 		return MatchCount{};
 
-	const CTextMatcher matcher{ exp, options };
-	const QString& haystack = regexHaystack();
-
 	MatchCounting& counting = matchCountingFor(withCaseSensitivity(exp, options), options);
+	if (_mode == Mode::Hex)
+		return continueBackgroundCount(counting);
+
+	const CTextMatcher matcher{ exp, options };
 	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) {
 		// Checks the deadline between matches: a long stretch without one is searched to its end.
 		// Never stops at 'from' itself: an empty match there is the one the call resumed at, and the next call would find it again.
-		const auto [countedUpTo, gaveUp] = matcher.forEachMatch(haystack, from, haystack.size(), onMatch, [from, deadline](qsizetype nextFrom) { return nextFrom > from && deadline.hasExpired(); });
+		const auto [countedUpTo, gaveUp] = matcher.forEachMatch(_text, from, _text.size(), onMatch, [from, deadline](qsizetype nextFrom) { return nextFrom > from && deadline.hasExpired(); });
 		counting.gaveUp = gaveUp;
 		return countedUpTo;
 	});
+}
+
+MatchCount CLightningFastViewerWidget::continueBackgroundCount(MatchCounting& counting)
+{
+	const size_t storedBefore = counting.matches->size();
+	_backgroundSearch->continueCount(counting);
+	updateIfMoreMatchesShown(counting, storedBefore);
+	return matchCountOf(counting);
+}
+
+void CLightningFastViewerWidget::updateIfMoreMatchesShown(const MatchCounting& counting, size_t storedBefore)
+{
+	if (_highlightCountedMatches && counting.matches->size() != storedBefore)
+		viewport()->update();
 }
 
 std::shared_ptr<const MatchList> CLightningFastViewerWidget::countedMatches() const
@@ -1775,8 +1739,8 @@ MatchDescription CLightningFastViewerWidget::describeMatch(MatchRange match, qsi
 	if (_mode == Mode::Hex)
 	{
 		const qsizetype from = std::max<qsizetype>(match.start - contextLength, 0);
-		const qsizetype to = std::min<qsizetype>(matchEnd + contextLength, _data.size());
-		QString excerpt = QString::fromLatin1(_data.mid(from, to - from));
+		const qsizetype to = std::min<qsizetype>(matchEnd + contextLength, contentSize());
+		QString excerpt = QString::fromLatin1(_bytes->read(from, to - from).value_or(QByteArray{}));
 		for (QChar& ch : excerpt)
 		{
 			if (ch.unicode() < 0x20 || ch.unicode() >= 0x7F)
@@ -1813,7 +1777,9 @@ MatchCounting& CLightningFastViewerWidget::matchCountingFor(MatchCounting::Patte
 
 qsizetype CLightningFastViewerWidget::contentSize() const
 {
-	return _mode == Mode::Hex ? _data.size() : _text.size();
+	if (_mode == Mode::Hex)
+		return _bytes ? static_cast<qsizetype>(_bytes->size()) : 0;
+	return _text.size();
 }
 
 void CLightningFastViewerWidget::setCountedMatchesHighlighted(bool highlighted)
@@ -1844,9 +1810,7 @@ MatchCount CLightningFastViewerWidget::continueMatchCount(MatchCounting& countin
 	if (counting.countedUpTo < contentSize())
 		counting.countedUpTo = scanFrom(counting.countedUpTo, [&counting](qsizetype start, qsizetype length) { counting.add(start, length); });
 
-	if (_highlightCountedMatches && counting.matches->size() != storedBefore)
-		viewport()->update();
-
+	updateIfMoreMatchesShown(counting, storedBefore);
 	return matchCountOf(counting);
 }
 

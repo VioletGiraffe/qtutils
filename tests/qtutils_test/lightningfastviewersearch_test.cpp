@@ -1,3 +1,5 @@
+#include "backgroundsearch_waiting.h"
+
 #include "widgets/clightningfastviewer.h"
 #include "widgets/searchmatchstyle.h"
 #include "qtcore_helpers/catch_qt.hpp"
@@ -55,12 +57,17 @@ static MatchCount countInSteps(CLightningFastViewerWidget& viewer, const Pattern
 	return count;
 }
 
+// Finds as find(), waiting for the result of a search in the background
+template <typename Pattern>
+static FindResult findAndWait(CLightningFastViewerWidget& viewer, const Pattern& pattern)
+{
+	return waitForFind(viewer, viewer.find(pattern));
+}
+
 template <typename Pattern>
 static MatchCount countAtOnce(CLightningFastViewerWidget& viewer, const Pattern& pattern, QTextDocument::FindFlags options = {})
 {
-	const MatchCount count = viewer.countMatches(pattern, options, QDeadlineTimer{ QDeadlineTimer::Forever });
-	REQUIRE(count.complete());
-	return count;
+	return waitForCount([&] { return viewer.countMatches(pattern, options, QDeadlineTimer{ QDeadlineTimer::Forever }); });
 }
 
 TEST_CASE("Literal count finds a match that crosses a chunk boundary", "[lightningviewer][count]")
@@ -187,7 +194,7 @@ TEST_CASE("Hex mode folds case per byte and finds nothing past Latin-1", "[light
 
 	const MatchCount beyondLatin1 = countAtOnce(viewer, QStringLiteral("ā"));
 	CHECK(beyondLatin1.total == 0);
-	CHECK(viewer.find(QStringLiteral("ā")) == FindResult::NotFound);
+	CHECK(findAndWait(viewer, QStringLiteral("ā")) == FindResult::NotFound);
 }
 
 TEST_CASE("Matches past the cap are counted and found but not stored", "[lightningviewer][count][cap]")
@@ -314,7 +321,7 @@ TEST_CASE("Current match has its own fill and frame and a line band", "[lightnin
 	const QColor band = SearchMatchStyle::currentLineBand(viewer.palette().color(QPalette::Base));
 
 	CHECK(rowsPainted(viewer, SearchMatchStyle::currentFill).empty());
-	REQUIRE(viewer.find(QStringLiteral("needle")) == FindResult::Found);
+	REQUIRE(findAndWait(viewer, QStringLiteral("needle")) == FindResult::Found);
 	const std::vector<int> matchRows = rowsPainted(viewer, SearchMatchStyle::currentFill);
 	CHECK(!matchRows.empty());
 	CHECK(!rowsPainted(viewer, SearchMatchStyle::currentFrame).empty());
@@ -336,7 +343,7 @@ TEST_CASE("Current match has its own fill and frame and a line band", "[lightnin
 	CHECK(rowsPainted(viewer, band).empty());
 
 	// Continues from the match whose mark was cleared
-	REQUIRE(viewer.find(QStringLiteral("needle")) == FindResult::Found);
+	REQUIRE(findAndWait(viewer, QStringLiteral("needle")) == FindResult::Found);
 	const std::vector<int> nextMatchRows = rowsPainted(viewer, SearchMatchStyle::currentFill);
 	REQUIRE(!nextMatchRows.empty());
 	CHECK(nextMatchRows.front() > matchRows.back());

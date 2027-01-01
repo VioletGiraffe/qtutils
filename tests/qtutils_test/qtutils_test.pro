@@ -36,9 +36,12 @@ mac*|linux*|freebsd{
 	PRE_TARGETDEPS += $${DESTDIR}/libqtutils.a $${DESTDIR}/libcpputils.a
 }
 
+HEADERS += backgroundsearch_waiting.h
+
 SOURCES += \
 	main.cpp \
 	aboutdialog_test.cpp \
+	backgroundtextsearch_test.cpp \
 	backgroundtextlayout_test.cpp \
 	displayformatting_test.cpp \
 	exactsizeiconengine_test.cpp \
