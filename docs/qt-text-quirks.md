@@ -43,6 +43,8 @@ Observed in Qt 6.12.1:
 - Only the first paragraph of a `<blockquote>` gets `BlockQuoteLevel`; the others get only its 40 px margins.
   A nested quote also gets level 1, with 80 px margins.
 - A paragraph after the first in a list item is a block outside the list, with the list's nesting depth as its indent.
+- When a code block starts a list item, each of its lines is an item of the list, so `QTextList::itemNumber()` is wrong for the items after it.
+- The `value` attribute of `<li>` is ignored: the item gets the number that follows from the list's start.
 
 ## Markdown import: `QTextDocument::setMarkdown()`
 

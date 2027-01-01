@@ -56,6 +56,7 @@ SOURCES += \
 	lightningfastviewercolumns_test.cpp \
 	lightningfastviewersearch_test.cpp \
 	linebreakindex_test.cpp \
+	listmarkers_test.cpp \
 	markdownimport_test.cpp \
 	markdownwriter_test.cpp \
 	scrollbarmarks_test.cpp \

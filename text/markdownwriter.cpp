@@ -1,4 +1,5 @@
 #include "markdownwriter.h"
+#include "listmarkers.h"
 
 #include "compiler/compiler_warnings_control.h"
 
@@ -20,11 +21,6 @@ RESTORE_COMPILER_WARNINGS
 #include <vector>
 
 namespace {
-
-[[nodiscard]] bool isOrderedList(const QTextListFormat::Style style)
-{
-	return style <= QTextListFormat::ListDecimal && style >= QTextListFormat::ListUpperRoman;
-}
 
 [[nodiscard]] qsizetype longestBacktickRun(QStringView text)
 {
@@ -540,23 +536,18 @@ bool DocumentWriter::writeBlock(const QTextBlock& block)
 
 	if (list)
 	{
-		const int depth = list->format().indent();
-		if (depth < 1 || static_cast<size_t>(depth) > _listContentColumns.size() + 1)
-			return false; // A nested list without an item to nest under
+		const std::optional<QString> prefix = listItemPrefix(block, _listContentColumns);
+		if (!prefix)
+			return false;
 
-		const qsizetype indentation = depth == 1 ? 0 : _listContentColumns[static_cast<size_t>(depth) - 2];
-		const QString marker = isOrderedList(list->format().style()) ? QString::number(list->format().start() + list->itemNumber(block)) + u'.' : QStringLiteral("-");
-		const qsizetype contentColumn = indentation + marker.size() + 1;
-		_listContentColumns.resize(static_cast<size_t>(depth));
-		_listContentColumns.back() = contentColumn;
-		if (depth == 1)
+		if (list->format().indent() == 1)
 			_topLevelList = list;
 
-		const std::optional<QString> text = InlineWriter{ InlineWriter::Context::Paragraph, QString(contentColumn, u' '), _fixedFontFamily }.write(block);
+		const std::optional<QString> text = InlineWriter{ InlineWriter::Context::Paragraph, QString(prefix->size(), u' '), _fixedFontFamily }.write(block);
 		if (!text)
 			return false;
 
-		addEntry(QString(indentation, u' ') + marker + u' ' + *text, EntryKind::ListItem, _topLevelList);
+		addEntry(*prefix + *text, EntryKind::ListItem, _topLevelList);
 		return true;
 	}
 
