@@ -4,6 +4,8 @@
 #include "assert/advanced_assert.h"
 #include "text/cbackgroundtextsearch.h"
 #include "text/cbytesource.h"
+#include "text/clinebreakindex.h"
+#include "text/ctextblock.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
@@ -116,6 +118,14 @@ int lineLabelColumnWidth(int digits, int charWidth)
 	return Layout::LABEL_LEFT_PADDING_PIXELS + digits * charWidth + Layout::LABEL_RIGHT_PADDING_PIXELS;
 }
 
+// From the line breaks at the start of the text
+int64_t estimatedLineCount(const CByteSource& bytes, const CTextBlockDecoder& decoder)
+{
+	const int64_t sampleSize = std::min<int64_t>(bytes.size(), 64 * 1024);
+	const std::optional<CTextBlock> sample = sampleSize > 0 ? CTextBlock::read(bytes, decoder, 0, sampleSize) : std::nullopt;
+	return sample ? sample->lineBreakCount(0, sampleSize) * bytes.size() / sampleSize + 1 : 1;
+}
+
 } // namespace
 
 static QFont scaledToCapitalHeight(QFont font, const QFont& reference)
@@ -189,7 +199,7 @@ void CLightningFastViewerWidget::setData(const QByteArray& bytes)
 void CLightningFastViewerWidget::setData(std::shared_ptr<const CByteSource> bytes)
 {
 	_mode = Mode::Hex;
-	_backgroundSearch = createBackgroundSearch(bytes, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii);
+	_backgroundSearch = std::make_unique<CBackgroundTextSearch>(bytes, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, CBackgroundTextSearch::LineCount::Off, backgroundStepNotifier());
 	_bytes = std::move(bytes);
 	_text.setText({});
 
@@ -206,24 +216,47 @@ void CLightningFastViewerWidget::setText(const QString& text)
 	contentChanged();
 }
 
-void CLightningFastViewerWidget::setText(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder)
+void CLightningFastViewerWidget::setText(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder, int64_t eagerlyCountedSize)
 {
 	_mode = Mode::Text;
-	_backgroundSearch = createBackgroundSearch(bytes, decoder, CTextMatcher::WordChars::Unicode);
+	_backgroundSearch = std::make_unique<CBackgroundTextSearch>(bytes, decoder, CTextMatcher::WordChars::Unicode, CBackgroundTextSearch::LineCount::On, backgroundStepNotifier());
+	_lineCountTarget = eagerlyCountedSize;
+	_estimatedLineCount = estimatedLineCount(*bytes, decoder);
 	_text.setSource(std::move(bytes), decoder);
 	_bytes.reset();
 
 	contentChanged();
 }
 
-std::unique_ptr<CBackgroundTextSearch> CLightningFastViewerWidget::createBackgroundSearch(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars)
+std::function<void ()> CLightningFastViewerWidget::backgroundStepNotifier()
 {
-	return std::make_unique<CBackgroundTextSearch>(std::move(bytes), decoder, wordChars, [this] { // Runs on the search's thread
-		QMetaObject::invokeMethod(this, [this] {
-			if (_onBackgroundSearchAdvanced)
-				_onBackgroundSearchAdvanced();
-		}, Qt::QueuedConnection);
-	});
+	return [this] { // Runs on the search's thread
+		QMetaObject::invokeMethod(this, [this] { onBackgroundStepFinished(); }, Qt::QueuedConnection);
+	};
+}
+
+void CLightningFastViewerWidget::onBackgroundStepFinished()
+{
+	if (_onBackgroundSearchAdvanced)
+		_onBackgroundSearchAdvanced(); // First: a search goes on before the line count does
+
+	if (!_text.isPaged())
+		return;
+
+	continueLineCount(false);
+	if (lineNumberColumnWidth() != _lineLabelColumnWidth)
+	{
+		rebuildLineIndexIfNeeded();
+		updateLayoutAndScrollBars();
+		viewport()->update();
+	}
+}
+
+void CLightningFastViewerWidget::continueLineCount(bool retryAfterFailure)
+{
+	_backgroundSearch->continueLineCount(_lineCountTarget, retryAfterFailure);
+	if (_text.numberLines(_backgroundSearch->lineBreaks()))
+		viewport()->update();
 }
 
 void CLightningFastViewerWidget::setWordWrap(bool enabled)
@@ -262,6 +295,7 @@ void CLightningFastViewerWidget::contentChanged()
 	_scrollBarMarks->setMarks(nullptr, std::nullopt);
 	_topPosition = 0;
 	_lastTopPosition = 0;
+	_loadedRange = {};
 	_wheelDelta = 0;
 	_linesPerScrollStep = 1; // A paged text does not set it
 
@@ -358,9 +392,6 @@ void CLightningFastViewerWidget::drawCurrentMatchFrame(QPainter& painter, MatchR
 
 void CLightningFastViewerWidget::drawLineLabelColumn(QPainter& painter, qsizetype firstLine, qsizetype lastLine)
 {
-	if (_text.isPaged())
-		return; // The line numbers are not known
-
 	const LabelColors colors = labelColors(palette());
 	painter.fillRect(0, 0, _lineLabelColumnWidth, viewport()->height(), colors.band);
 	painter.setPen(colors.text);
@@ -373,10 +404,10 @@ void CLightningFastViewerWidget::drawLineLabelColumn(QPainter& painter, qsizetyp
 		QString label;
 		if (_mode == Mode::Hex)
 			label = QString::number(line * _bytesPerLine) + QChar(':');
-		else if (const CWrappedText& text = _text.wholeText(); line == 0 || text.logicalLineNumber(line) != text.logicalLineNumber(line - 1))
-			label = QString::number(text.logicalLineNumber(line));
+		else if (const std::optional<int64_t> lineNumber = _text.line(line).logicalLineNumber())
+			label = QString::number(*lineNumber);
 		else
-			continue; // A wrapped continuation carries no number of its own
+			continue;
 
 		// Right-aligned, and the font is fixed pitch, so the character count places the left edge
 		painter.drawText(labelRight - static_cast<int>(label.size()) * _charWidth, y + _fontMetrics.ascent(), label);
@@ -815,6 +846,14 @@ void CLightningFastViewerWidget::loadVisibleText()
 	_visibleTextLoaded = _text.load(_topPosition, 0, linesAfter);
 	if (_visibleTextLoaded)
 		_text.unloadFarFrom(_topPosition, 0, linesAfter);
+	bool otherPagesLoaded = false; // Then the content can be read, and a line count that failed can go on
+	if (const qsizetype lines = totalLines(); _visibleTextLoaded && lines > 0)
+	{
+		const std::pair loadedRange{ _text.lineStart(0), _text.lineEnd(lines - 1) };
+		_lineCountTarget = std::max(_lineCountTarget, loadedRange.second);
+		otherPagesLoaded = std::exchange(_loadedRange, loadedRange) != loadedRange;
+	}
+	continueLineCount(otherPagesLoaded);
 	updateHorizontalScrollBar();
 }
 
@@ -1468,7 +1507,7 @@ void CLightningFastViewerWidget::rebuildLineIndexIfNeeded()
 	if (_mode != Mode::Text)
 		return;
 
-	_lineLabelColumnWidth = _text.isPaged() ? 0 : lineLabelColumnWidth(decimalDigits(_text.wholeText().logicalLineCount()), _charWidth);
+	_lineLabelColumnWidth = lineNumberColumnWidth();
 
 	if (!_geometrySettled)
 		return;
@@ -1477,6 +1516,12 @@ void CLightningFastViewerWidget::rebuildLineIndexIfNeeded()
 		? qMax<qsizetype>(1, (visibleContentWidth() - _charWidth * Layout::TEXT_HORIZONTAL_MARGIN_CHARS) / _charWidth)
 		: CWrappedText::noWrapping;
 	_text.wrap(maxColumns);
+}
+
+int CLightningFastViewerWidget::lineNumberColumnWidth() const
+{
+	const int64_t maxLineNumber = _text.isPaged() ? std::max(_estimatedLineCount, _backgroundSearch->lineBreaks().countedLineBreaks() + 1) : _text.wholeText().logicalLineCount();
+	return lineLabelColumnWidth(decimalDigits(maxLineNumber), _charWidth);
 }
 
 void CLightningFastViewerWidget::updateFontMetrics()
@@ -1770,7 +1815,10 @@ MatchDescription CLightningFastViewerWidget::describeMatch(MatchRange match, qsi
 
 	QString location;
 	if (_text.isPaged())
-		location = tr("offset %1").arg(match.start);
+	{
+		const std::optional<int64_t> lineBreaksBefore = _backgroundSearch->lineBreaks().lineBreaksBefore(match.start);
+		location = lineBreaksBefore ? tr("line %1").arg(*lineBreaksBefore + 1) : tr("offset %1").arg(match.start);
+	}
 	else if (const qsizetype line = _text.lineOfPosition(match.start); line >= 0)
 		location = tr("line %1").arg(_text.wholeText().logicalLineNumber(line));
 	return { location, before + matchText + after, before.size(), matchText.size() };

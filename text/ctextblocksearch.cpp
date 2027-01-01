@@ -33,50 +33,39 @@ std::optional<CTextBlockSearch::Matches> CTextBlockSearch::matchesStartingIn(int
 	const int64_t contentSize = _source.size();
 	assert_and_return_r(from >= 0 && from <= to && to <= contentSize, std::nullopt);
 
-	// The decoder needs the bytes around a position to find the character boundary there, in a block that starts at a multiple of its maxCharBytes
-	constexpr int64_t charBytes = CTextBlockDecoder::maxCharBytes;
 	const int64_t textFrom = std::max<int64_t>(from - marginSize(), 0);
 	const int64_t textTo = std::min(to + marginSize(), contentSize);
-	const int64_t blockStart = std::max<int64_t>(textFrom - _decoder.boundaryContext(), 0) / charBytes * charBytes;
-	const int64_t blockEnd = std::min(textTo + charBytes, contentSize);
-
-	const std::optional<QByteArray> block = _source.read(blockStart, blockEnd - blockStart);
+	const std::optional<CTextBlock> block = CTextBlock::read(_source, _decoder, textFrom, textTo);
 	if (!block)
 		return std::nullopt;
-	assert_and_return_r(block->size() == blockEnd - blockStart, std::nullopt);
-
-	const QByteArrayView bytes{ *block };
-	const auto boundaryInBlock = [&](int64_t position) { return _decoder.boundaryAtOrAfter(bytes, static_cast<qsizetype>(position - blockStart)); };
-	const qsizetype textBegin = boundaryInBlock(textFrom);
-	const qsizetype rangeBegin = boundaryInBlock(from);
-	const qsizetype rangeEnd = boundaryInBlock(to);
-	const qsizetype textEnd = boundaryInBlock(textTo);
 
 	// The text around the range is part of the haystack: ^ matches only at the content's start, and lookbehinds and word boundaries see what precedes the range
 	QString text;
-	_decoder.appendDecoded(bytes.sliced(textBegin, rangeBegin - textBegin), text);
+	block->appendText(textFrom, from, text);
 	const qsizetype firstChar = text.size();
-	_decoder.appendDecoded(bytes.sliced(rangeBegin, rangeEnd - rangeBegin), text);
+	block->appendText(from, to, text);
 	const qsizetype endChar = text.size();
-	_decoder.appendDecoded(bytes.sliced(rangeEnd, textEnd - rangeEnd), text);
+	block->appendText(to, textTo, text);
 
-	// Maps characters to bytes in the block, in ascending order only: each call continues from the previous one
+	// Maps characters to bytes from the range's start on, in ascending order only: each call continues from the previous one
+	const int64_t rangeBegin = block->characterBoundary(from);
+	const QByteArrayView bytes = block->bytes(from, textTo);
 	qsizetype mappedChar = firstChar;
-	qsizetype mappedByte = rangeBegin;
+	qsizetype mappedByte = 0;
 	const auto byteOfChar = [&](qsizetype charPosition) {
 		mappedByte += _decoder.byteLength(bytes.sliced(mappedByte), charPosition - mappedChar);
 		mappedChar = charPosition;
 		return mappedByte;
 	};
 
-	Matches result;
+	Matches result{ .ranges = {}, .block = *block };
 	const auto addMatch = [&](qsizetype position, qsizetype length) {
 		const qsizetype matchBegin = byteOfChar(position);
-		result.ranges.push_back({ .start = blockStart + matchBegin, .length = byteOfChar(position + length) - matchBegin });
+		result.ranges.push_back({ .start = rangeBegin + matchBegin, .length = byteOfChar(position + length) - matchBegin });
 	};
 
 	const auto [nextChar, gaveUp] = _matcher.forEachMatch(text, firstChar, endChar, addMatch);
 	result.gaveUp = gaveUp;
-	result.nextFrom = blockStart + (nextChar == endChar ? rangeEnd : byteOfChar(nextChar));
+	result.nextFrom = nextChar == endChar ? block->characterBoundary(to) : rangeBegin + byteOfChar(nextChar);
 	return result;
 }

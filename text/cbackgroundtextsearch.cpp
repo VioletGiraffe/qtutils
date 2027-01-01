@@ -1,5 +1,6 @@
 #include "cbackgroundtextsearch.h"
 #include "cbytesource.h"
+#include "ctextblock.h"
 #include "ctextblocksearch.h"
 
 
@@ -18,16 +19,20 @@ RESTORE_COMPILER_WARNINGS
 
 static constexpr std::chrono::milliseconds stepDuration{ 250 };
 static constexpr int64_t blockSize = 1024 * 1024;
+// A text is often closed while its lines are counted, and that waits for the block to be read
+static constexpr int64_t lineCountBlockSize = 256 * 1024;
 // Ends a step early, to bound the memory of its matches
 static constexpr size_t maxStepMatches = 1'000'000;
 
-CBackgroundTextSearch::CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars, std::function<void ()> onStepFinished) :
+CBackgroundTextSearch::CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars, LineCount lineCount, std::function<void ()> onStepFinished) :
 	_source{ std::move(source) },
 	_decoder{ decoder },
 	_wordChars{ wordChars },
 	_onStepFinished{ std::move(onStepFinished) }
 {
 	assert_r(_onStepFinished);
+	if (lineCount == LineCount::On)
+		_lineBreaks.emplace(_source, _decoder);
 }
 
 CBackgroundTextSearch::~CBackgroundTextSearch() = default;
@@ -39,7 +44,7 @@ void CBackgroundTextSearch::startFind(const MatchCounting::Pattern& pattern, QTe
 	if (_find && _find->pattern == pattern && _find->flags == flags && _find->from == from && _find->wrapAround == wrapAround)
 		return;
 
-	_step.reset();
+	dropStep();
 	_count.reset();
 	_find = Find{ .pattern = pattern, .flags = flags, .from = from, .wrapAround = wrapAround, .search = searchFor(pattern, flags), .position = from };
 	_find->end = _find->backward() ? 0 : _source->size();
@@ -95,7 +100,7 @@ void CBackgroundTextSearch::stopFind()
 	if (!_find)
 		return;
 
-	_step.reset();
+	dropStep();
 	_find.reset();
 }
 
@@ -106,20 +111,22 @@ void CBackgroundTextSearch::continueCount(MatchCounting& counting)
 
 	if (_count && counting.isFor(_count->pattern, _count->flags) && _count->from == counting.countedUpTo)
 	{
-		if (!_step->finished())
+		if (!_count->finishedStep && !_step->finished())
 			return;
 
-		const Step step = takeStep();
+		const Step step = _count->finishedStep ? std::move(*_count->finishedStep) : takeStep();
+		_count->finishedStep.reset();
 		for (const MatchRange& match : step.matches)
 			counting.add(match.start, match.length);
-		counting.countedUpTo = step.reached;
+		counting.countedUpTo = std::max(counting.countedUpTo, step.reached); // A step without a result has not reached anything
 		counting.gaveUp |= step.gaveUp;
 		counting.readFailed |= step.readFailed;
 	}
 	else
 	{
-		_step.reset();
-		_count = Count{ .pattern = counting.pattern, .flags = counting.flags, .from = 0, .search = searchFor(counting.pattern, counting.flags) };
+		if (_count && !_count->finishedStep)
+			dropStep();
+		_count = Count{ .pattern = counting.pattern, .flags = counting.flags, .from = 0, .search = searchFor(counting.pattern, counting.flags), .finishedStep = {} };
 	}
 
 	if (counting.readFailed || counting.countedUpTo >= _source->size())
@@ -128,11 +135,43 @@ void CBackgroundTextSearch::continueCount(MatchCounting& counting)
 		return;
 	}
 
+	dropStep(); // One that only counts lines: a search goes first
 	_count->from = counting.countedUpTo;
-	_step.emplace("Text search");
-	_step->start([search = _count->search, from = _count->from, end = _source->size()](const std::atomic<bool>& cancelled) {
-		return std::optional{ searchForward(*search, from, end, false, cancelled) };
-	}, _onStepFinished);
+	const std::optional<int64_t> linesCountedUpTo = _lineBreaks ? std::optional{ _lineBreaks->countedUpTo() } : std::nullopt;
+	startStep([search = _count->search, from = _count->from, end = _source->size(), linesCountedUpTo](const std::atomic<bool>& cancelled) {
+		return std::optional{ searchForward(*search, from, end, false, linesCountedUpTo, cancelled) };
+	});
+}
+
+void CBackgroundTextSearch::continueLineCount(int64_t upTo, bool retryAfterFailure)
+{
+	assert_and_return_r(_lineBreaks, );
+
+	if (_find)
+		return;
+
+	if (_step)
+	{
+		if (!_step->finished())
+			return;
+
+		const bool countsMatches = _count && !_count->finishedStep;
+		Step step = takeStep();
+		if (countsMatches)
+			_count->finishedStep = std::move(step);
+		else if (step.readFailed)
+			_lineCountFailed = true;
+	}
+
+	const int64_t from = _lineBreaks->countedUpTo();
+	const int64_t end = std::min(upTo, _source->size());
+	if (end <= from || (_lineCountFailed && !retryAfterFailure))
+		return;
+
+	_lineCountFailed = false;
+	startStep([this, from, end](const std::atomic<bool>& cancelled) {
+		return std::optional{ countLineBreaks(*_source, _decoder, from, end, cancelled) }; // Both constant
+	});
 }
 
 std::shared_ptr<const CTextBlockSearch> CBackgroundTextSearch::searchFor(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags flags) const
@@ -155,21 +194,39 @@ bool CBackgroundTextSearch::startFindStep()
 	if (partDone())
 		return false;
 
-	_step.emplace("Text search");
-	_step->start([search = find.search, from = find.position, end = find.end, backward](const std::atomic<bool>& cancelled) {
-		return std::optional{ backward ? searchBackward(*search, from, end, cancelled) : searchForward(*search, from, end, true, cancelled) };
-	}, _onStepFinished);
+	startStep([search = find.search, from = find.position, end = find.end, backward](const std::atomic<bool>& cancelled) {
+		return std::optional{ backward ? searchBackward(*search, from, end, cancelled) : searchForward(*search, from, end, true, std::nullopt, cancelled) };
+	});
 	return true;
+}
+
+template <typename Payload>
+void CBackgroundTextSearch::startStep(Payload&& payload)
+{
+	assert_r(!_step);
+	_step.emplace("Text search");
+	_step->start(std::forward<Payload>(payload), _onStepFinished);
 }
 
 CBackgroundTextSearch::Step CBackgroundTextSearch::takeStep()
 {
 	Step step = _step->result().value_or(Step{ .readFailed = true });
 	_step.reset();
+	if (_lineBreaks)
+		_lineBreaks->addParts(step.lineBreaks);
 	return step;
 }
 
-CBackgroundTextSearch::Step CBackgroundTextSearch::searchForward(const CTextBlockSearch& search, int64_t from, int64_t end, bool firstMatchOnly, const std::atomic<bool>& cancelled)
+void CBackgroundTextSearch::dropStep()
+{
+	if (!_step)
+		return;
+
+	_step->cancelAndWait();
+	takeStep();
+}
+
+CBackgroundTextSearch::Step CBackgroundTextSearch::searchForward(const CTextBlockSearch& search, int64_t from, int64_t end, bool firstMatchOnly, std::optional<int64_t> linesCountedUpTo, const std::atomic<bool>& cancelled)
 {
 	const QDeadlineTimer deadline{ stepDuration };
 	Step step{ .reached = from };
@@ -180,6 +237,13 @@ CBackgroundTextSearch::Step CBackgroundTextSearch::searchForward(const CTextBloc
 		{
 			step.readFailed = true;
 			break;
+		}
+
+		if (linesCountedUpTo && *linesCountedUpTo < found->nextFrom)
+		{
+			const std::vector<CLineBreakIndex::Part> lineBreaks = CLineBreakIndex::countParts(found->block, *linesCountedUpTo, found->nextFrom);
+			step.lineBreaks.insert(step.lineBreaks.end(), lineBreaks.begin(), lineBreaks.end());
+			linesCountedUpTo = found->nextFrom;
 		}
 
 		step.matches.insert(step.matches.end(), found->ranges.begin(), found->ranges.end());
@@ -214,6 +278,28 @@ CBackgroundTextSearch::Step CBackgroundTextSearch::searchBackward(const CTextBlo
 			break;
 		}
 	} while (step.reached > end && !cancelled && !deadline.hasExpired());
+
+	return step;
+}
+
+CBackgroundTextSearch::Step CBackgroundTextSearch::countLineBreaks(const CByteSource& source, const CTextBlockDecoder& decoder, int64_t from, int64_t end, const std::atomic<bool>& cancelled)
+{
+	const QDeadlineTimer deadline{ stepDuration };
+	Step step{ .reached = from };
+	do
+	{
+		const int64_t blockEnd = std::min(step.reached + lineCountBlockSize, end);
+		const std::optional<CTextBlock> block = CTextBlock::read(source, decoder, step.reached, blockEnd);
+		if (!block)
+		{
+			step.readFailed = true;
+			break;
+		}
+
+		const std::vector<CLineBreakIndex::Part> lineBreaks = CLineBreakIndex::countParts(*block, step.reached, blockEnd);
+		step.lineBreaks.insert(step.lineBreaks.end(), lineBreaks.begin(), lineBreaks.end());
+		step.reached = step.lineBreaks.back().end;
+	} while (step.reached < end && !cancelled && !deadline.hasExpired());
 
 	return step;
 }

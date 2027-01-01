@@ -24,6 +24,7 @@ RESTORE_COMPILER_WARNINGS
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 class CBackgroundTextSearch;
 class CByteSource;
@@ -52,8 +53,10 @@ public:
 	void setData(std::shared_ptr<const CByteSource> bytes);
 	void setText(const QString& text);
 	// Shows a text of any size that is read as it is shown, copied or searched, as setData() does it. The vertical scroll bar then follows the bytes instead of the lines.
+	// The lines are counted in the background to number them: those of the first 'eagerlyCountedSize' bytes at once, and after that as far as the text was in view.
+	// A complete count of matches counts them all. Where they are not counted yet, the line number column is empty.
 	// Without word wrap, a view of lines of tens of KB takes many pages, which are read at once: about 70, or 20 MB, for a large text on a single line.
-	void setText(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder);
+	void setText(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder, int64_t eagerlyCountedSize);
 	void setWordWrap(bool enabled);
 	void setTabWidth(int columns);
 
@@ -66,7 +69,7 @@ public:
 	// The part of the content searched, from 0 to 1
 	[[nodiscard]] double findProgress() const;
 	void stopFind();
-	// onAdvanced: called from the event loop each time continueFind() or countMatches() has more to return than before. Also after a search was stopped or dropped.
+	// onAdvanced: called from the event loop each time continueFind() or countMatches() has more to return than before. Also after a search was stopped or dropped, and while lines are counted.
 	void setOnBackgroundSearchAdvanced(std::function<void ()> onAdvanced);
 
 	// A match becomes the current match: highlighted apart from the selection, with the cursor at its start.
@@ -82,7 +85,7 @@ public:
 	[[nodiscard]] std::shared_ptr<const MatchList> countedMatches() const;
 	// Tests lower it from maxStoredMatches; a count started before the call keeps the previous cap
 	void setMaxStoredMatches(size_t maxMatches);
-	// The location is the line number, or the offset in hex mode and in a text given as a CByteSource. A text mode excerpt stays within the match's line.
+	// The location is the line number, or the offset in hex mode and where the lines are not counted yet. A text mode excerpt stays within the match's line.
 	[[nodiscard]] MatchDescription describeMatch(MatchRange match, qsizetype contextLength) const;
 	// Makes 'match' the current match, as find() stopping at it does
 	void selectMatch(MatchRange match);
@@ -219,7 +222,9 @@ private:
 	[[nodiscard]] std::optional<MatchRange> markedMatch() const;
 	void setCurrentMatch(qsizetype start, qsizetype length);
 	[[nodiscard]] qsizetype searchStartOffset(bool backward, qsizetype haystackSize) const;
-	[[nodiscard]] std::unique_ptr<CBackgroundTextSearch> createBackgroundSearch(std::shared_ptr<const CByteSource> bytes, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars);
+	// Calls onBackgroundStepFinished() from the event loop after each step
+	[[nodiscard]] std::function<void ()> backgroundStepNotifier();
+	void onBackgroundStepFinished();
 	FindResult startBackgroundFind(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags options, bool wrapAround);
 	MatchCount continueBackgroundCount(MatchCounting& counting);
 	// Repaints if the count has stored more matches than storedBefore and they are highlighted
@@ -294,6 +299,8 @@ private:
 	[[nodiscard]] qsizetype offsetLinesAway(qsizetype fromOffset, qsizetype lineDelta, qsizetype& column) const;
 
 	void rebuildLineIndexIfNeeded();
+	// Wide enough for every line number of the text. Of a paged text, it grows if there turn out to be many more lines than estimated.
+	[[nodiscard]] int lineNumberColumnWidth() const;
 
 	// Paged text methods. Between events, the text in view is loaded, unless it cannot be read.
 	// Every function that loads another part ends with the text in view loaded: it either scrolls there or calls loadVisibleText().
@@ -302,6 +309,9 @@ private:
 	[[nodiscard]] int scrollBarValueOf(int64_t topPosition) const;
 	void setTopPosition(int64_t position);
 	void loadVisibleText();
+	// Starts counting the lines on, if the thread has nothing else to do, and numbers the loaded ones that are counted.
+	// retryAfterFailure: also if the content could not be read the last time. Never set after a step, or an unreadable place would be read without end.
+	void continueLineCount(bool retryAfterFailure);
 	// Loads the line at the position and this many on either side of it. False if they cannot be read, or there are none yet. Always true for a text held whole.
 	[[nodiscard]] bool loadTextAround(int64_t position, int lines);
 
@@ -330,6 +340,9 @@ private:
 	int64_t _bytesPerScrollStep = 1;
 	bool _visibleTextLoaded = false;
 	bool _settingScrollRange = false; // The scroll bar's value is not the user's
+	int64_t _lineCountTarget = 0; // The lines are to be counted up to this position
+	int64_t _estimatedLineCount = 0;
+	std::pair<int64_t, int64_t> _loadedRange; // The start and end of the text loaded for the last view that could be read
 	int _wheelDelta = 0; // The part of a line that the wheel was turned
 
 	// Common display data

@@ -1,7 +1,9 @@
 #include "backgroundsearch_waiting.h"
 
 #include "text/cbytesource.h"
+#include "widgets/cfindbar.h"
 #include "widgets/clightningfastviewer.h"
+#include "widgets/searchinterfaces.h"
 #include "qtcore_helpers/catch_qt.hpp"
 
 
@@ -10,26 +12,32 @@
 
 
 DISABLE_COMPILER_WARNINGS
+#include <QAction>
 #include <QApplication>
 #include <QByteArray>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDeadlineTimer>
 #include <QFontMetrics>
+#include <QImage>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QString>
 #include <QWheelEvent>
+#include <QWidget>
 RESTORE_COMPILER_WARNINGS
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -61,25 +69,36 @@ public:
 	int64_t size() const override { return _bytes.size(); }
 	std::optional<QByteArray> read(int64_t offset, int64_t count) const override
 	{
-		++reads;
-		return readable ? std::optional{ _bytes.sliced(offset, count) } : std::nullopt;
+		if (std::this_thread::get_id() != _uiThread)
+		{
+			while (backgroundBlocked)
+				std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+			bytesReadInBackground += count;
+		}
+		else
+			++uiThreadReads;
+		return readable && (backgroundReadable || std::this_thread::get_id() == _uiThread) ? std::optional{ _bytes.sliced(offset, count) } : std::nullopt;
 	}
 
 	std::atomic<bool> readable = true;
-	mutable std::atomic<int> reads = 0;
+	mutable int uiThreadReads = 0;
+	std::atomic<bool> backgroundBlocked = false; // Reads in the background wait
+	std::atomic<bool> backgroundReadable = true;
+	mutable std::atomic<int64_t> bytesReadInBackground = 0;
 
 private:
+	const std::thread::id _uiThread = std::this_thread::get_id();
 	const QByteArray _bytes;
 };
 
 struct PagedViewer
 {
-	PagedViewer()
+	explicit PagedViewer(int64_t eagerlyCountedSize = 0)
 	{
 		widget.setAttribute(Qt::WA_DontShowOnScreen);
 		widget.resize(700, 400);
 		widget.show();
-		widget.setText(source, CTextBlockDecoder{ CTextBlockDecoder::Unicode::Utf8 });
+		widget.setText(source, CTextBlockDecoder{ CTextBlockDecoder::Unicode::Utf8 }, eagerlyCountedSize);
 	}
 
 	[[nodiscard]] QScrollBar& scrollBar() const { return *widget.verticalScrollBar(); }
@@ -116,6 +135,14 @@ struct PagedViewer
 		const QPointF pos{ 10.0, 10.0 };
 		QWheelEvent wheel{ pos, widget.viewport()->mapToGlobal(pos), {}, { 0, angle }, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false };
 		QApplication::sendEvent(widget.viewport(), &wheel);
+	}
+
+	[[nodiscard]] QImage image() { return widget.viewport()->grab().toImage(); }
+
+	[[nodiscard]] QString locationAt(int64_t position) const { return widget.describeMatch({ position, 1 }, 0).location; }
+	void waitForLineNumberAt(int64_t position) const
+	{
+		stepUntil([&] { QApplication::processEvents(); return locationAt(position); }, [](const QString& location) { return location.startsWith(QStringLiteral("line")); });
 	}
 
 	// Whole lines in view
@@ -201,7 +228,7 @@ TEST_CASE("The cursor moves through a paged text as through one held whole", "[p
 	PagedViewer whole;
 	whole.widget.setText(sampleText());
 	for (PagedViewer* const viewer : { &paged, &whole })
-		viewer->widget.setWordWrap(false); // The line numbers beside the whole text take a part of the width
+		viewer->widget.setWordWrap(false); // The columns of line numbers need not be equally wide
 
 	static constexpr int keys[]{ Qt::Key_Right, Qt::Key_Down, Qt::Key_Up, Qt::Key_PageDown, Qt::Key_PageDown, Qt::Key_PageUp, Qt::Key_Home, Qt::Key_End };
 	for (int i = 0; i < 300; ++i)
@@ -277,15 +304,15 @@ TEST_CASE("The cursor moves through long lines of a paged text without reading t
 	PagedViewer viewer;
 	const auto source = std::make_shared<TextSource>((QByteArray{ 20'000, 'x' } + '\n').repeated(2000));
 	viewer.widget.setWordWrap(false);
-	viewer.widget.setText(source, CTextBlockDecoder::latin1());
+	viewer.widget.setText(source, CTextBlockDecoder::latin1(), 0);
 	viewer.scrollBar().setValue(viewer.scrollBar().maximum() / 2);
 	viewer.widget.grab();
 	viewer.pressKey(Qt::Key_PageDown); // From the start of the text
-	source->reads = 0;
+	source->uiThreadReads = 0;
 	constexpr int keyCount = 30;
 	for (int i = 0; i < keyCount; ++i)
 		viewer.pressKey(Qt::Key_Down);
-	CHECK(source->reads <= keyCount / 12 + 2); // That many lines are on a page
+	CHECK(source->uiThreadReads <= 2 * (keyCount / 12 + 2)); // That many lines are on a page, and one more read finds their numbers
 }
 
 TEST_CASE("Find in a paged text goes to the match and describes it", "[pagedtext][lightningviewer][find]")
@@ -302,8 +329,9 @@ TEST_CASE("Find in a paged text goes to the match and describes it", "[pagedtext
 
 	// In bytes: я takes two, the ideograph three, the emoji four
 	const int64_t matchStart = lineStart + 7 + 1 + 10 + 1;
-	CHECK(viewer.widget.describeMatch({ matchStart, 7 }, 6) == MatchDescription{ QStringLiteral("offset %1").arg(matchStart), QStringLiteral("текст 漢😀 and m"), 6, 3 });
-	CHECK(viewer.widget.describeMatch({ lineStart, 7 }, 60) == MatchDescription{ QStringLiteral("offset %1").arg(lineStart), line + QStringLiteral(" текст 漢😀 and more of it"), 0, 7 });
+	viewer.waitForLineNumberAt(matchStart);
+	CHECK(viewer.widget.describeMatch({ matchStart, 7 }, 6) == MatchDescription{ QStringLiteral("line 45679"), QStringLiteral("текст 漢😀 and m"), 6, 3 });
+	CHECK(viewer.widget.describeMatch({ lineStart, 7 }, 60) == MatchDescription{ QStringLiteral("line 45679"), line + QStringLiteral(" текст 漢😀 and more of it"), 0, 7 });
 
 	const auto count = [&viewer] { return viewer.widget.countMatches(QRegularExpression{ QStringLiteral("^\\d+5 ТЕКСТ"), QRegularExpression::MultilineOption }, {}, QDeadlineTimer{}); };
 	CHECK(waitForCount(count).total == lineCount / 10);
@@ -329,4 +357,141 @@ TEST_CASE("A paged text that cannot be read comes back once it can be", "[pagedt
 	viewer.widget.resize(700, 400);
 	viewer.scrollBar().setValue(viewer.scrollBar().maximum() / 4);
 	CHECK(std::abs(viewer.topLineNumber() - top) < 20);
+}
+
+// Waits for the lines in view to be counted
+static void checkLooksAs(PagedViewer& paged, PagedViewer& whole)
+{
+	const QImage expected = whole.image();
+	stepUntil([&] { QApplication::processEvents(); return paged.image() == expected; }, [](bool same) { return same; });
+}
+
+TEST_CASE("A paged text looks as the same text held whole once its lines are counted", "[pagedtext][lightningviewer]")
+{
+	const auto seed = std::random_device{}();
+	CAPTURE(seed);
+	std::mt19937 random{ seed };
+
+	PagedViewer paged;
+	PagedViewer whole;
+	whole.widget.setText(sampleText());
+	const int width = GENERATE(700, 200); // Wrapped at the smaller one
+	for (PagedViewer* const viewer : { &paged, &whole })
+		viewer->widget.resize(width, 400);
+	checkLooksAs(paged, whole);
+
+	static constexpr std::pair<int, Qt::KeyboardModifiers> keys[]{ { Qt::Key_End, Qt::ControlModifier }, { Qt::Key_Home, Qt::ControlModifier }, { Qt::Key_PageUp, Qt::NoModifier }, { Qt::Key_PageDown, Qt::NoModifier }, { Qt::Key_Down, Qt::NoModifier } };
+	for (int i = 0; i < 40; ++i)
+	{
+		const auto [key, modifiers] = keys[random() % std::size(keys)];
+		CAPTURE(i, key);
+		paged.pressKey(key, modifiers);
+		whole.pressKey(key, modifiers);
+		checkLooksAs(paged, whole);
+	}
+}
+
+TEST_CASE("Line numbers of a paged text appear after a jump once they are counted", "[pagedtext][lightningviewer]")
+{
+	PagedViewer paged;
+	PagedViewer whole;
+	whole.widget.setText(sampleText());
+	checkLooksAs(paged, whole); // The start needs no count
+
+	paged.source->backgroundBlocked = true;
+	for (PagedViewer* const viewer : { &paged, &whole })
+		viewer->pressKey(Qt::Key_End, Qt::ControlModifier);
+	const int64_t lastCharacter = paged.source->size() - 1;
+	QApplication::processEvents();
+	CHECK(paged.image() != whole.image());
+	CHECK(paged.locationAt(lastCharacter) == QStringLiteral("offset %1").arg(lastCharacter));
+
+	paged.source->backgroundBlocked = false;
+	checkLooksAs(paged, whole);
+	CHECK(paged.locationAt(lastCharacter) == QStringLiteral("line %1").arg(lineCount));
+}
+
+TEST_CASE("The lines of a paged text are counted as far as asked and as it was in view", "[pagedtext][lightningviewer]")
+{
+	const int64_t size = sampleText().toUtf8().size();
+	PagedViewer viewer{ size / 2 };
+	viewer.waitForLineNumberAt(size / 2);
+	for (int i = 0; i < 20; ++i)
+	{
+		QApplication::processEvents();
+		std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+	}
+	CHECK(viewer.locationAt(size * 3 / 4).startsWith(QStringLiteral("offset")));
+
+	viewer.scrollBar().setValue(viewer.scrollBar().maximum() / 4 * 3);
+	viewer.scrollBar().setValue(0);
+	viewer.waitForLineNumberAt(size * 3 / 4);
+	CHECK(viewer.locationAt(size - 1).startsWith(QStringLiteral("offset")));
+	CHECK(viewer.source->bytesReadInBackground < size * 9 / 10);
+}
+
+TEST_CASE("The line count of a paged text goes on after a read failure once the view moves", "[pagedtext][lightningviewer]")
+{
+	PagedViewer viewer;
+	const auto source = std::make_shared<TextSource>(sampleText().toUtf8());
+	source->backgroundReadable = false;
+	viewer.widget.setText(source, CTextBlockDecoder{ CTextBlockDecoder::Unicode::Utf8 }, source->size());
+	stepUntil([&] { return source->bytesReadInBackground.load(); }, [](int64_t bytes) { return bytes > 0; });
+	for (int i = 0; i < 20; ++i)
+	{
+		QApplication::processEvents();
+		std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+	}
+	CHECK(source->bytesReadInBackground < source->size() / 2); // Not again and again
+
+	source->backgroundReadable = true;
+	viewer.scrollBar().setValue(viewer.scrollBar().maximum() / 2);
+	viewer.waitForLineNumberAt(source->size() - 1);
+	CHECK(viewer.locationAt(source->size() - 1) == QStringLiteral("line %1").arg(lineCount));
+}
+
+TEST_CASE("Counting the matches in a paged text also counts its lines", "[pagedtext][lightningviewer][count]")
+{
+	PagedViewer viewer;
+	const int64_t size = viewer.source->size();
+	waitForCount([&viewer] { return viewer.widget.countMatches(QStringLiteral("absent"), {}, QDeadlineTimer{}); });
+	CHECK(viewer.locationAt(size - 1) == QStringLiteral("line %1").arg(lineCount));
+	CHECK(viewer.source->bytesReadInBackground < size * 3 / 2); // Not once more for the lines
+}
+
+TEST_CASE("The line numbers of a paged text get more room when there are more lines than its start suggests", "[pagedtext][lightningviewer]")
+{
+	const QString text = QString{ 100'000, u'x' } + u'\n' + QStringLiteral("line\n").repeated(200'000);
+	PagedViewer paged;
+	PagedViewer whole;
+	whole.widget.setText(text);
+	const auto source = std::make_shared<TextSource>(text.toUtf8());
+	paged.widget.setText(source, CTextBlockDecoder::latin1(), source->size());
+	checkLooksAs(paged, whole);
+}
+
+TEST_CASE("The lines of a paged text are counted on after a search with the find bar", "[pagedtext][lightningviewer][findbar]")
+{
+	QWidget host;
+	host.setAttribute(Qt::WA_DontShowOnScreen);
+	host.show();
+	CFindBar bar{ {}, {}, &host };
+	PagedViewer viewer{ sampleText().toUtf8().size() };
+	const int64_t lastCharacter = viewer.source->size() - 1;
+	bar.setSearchInterface(std::make_unique<CLightningFastViewerSearchInterface>(viewer.widget));
+	bar.findChild<QComboBox*>()->setEditText(QStringLiteral("0000123"));
+	bar.findActions().at(1)->trigger();
+
+	enum class Esc { Never, DuringFind, DuringCount };
+	const Esc esc = GENERATE(Esc::Never, Esc::DuringFind, Esc::DuringCount);
+	if (esc == Esc::DuringCount)
+		stepUntil([&] { QApplication::processEvents(); return viewer.widget.countedMatches() != nullptr; }, [](bool counting) { return counting; });
+	if (esc != Esc::Never) // Otherwise the count of the matches gets there
+	{
+		QKeyEvent press{ QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier };
+		QApplication::sendEvent(&host, &press);
+	}
+	viewer.waitForLineNumberAt(lastCharacter);
+	CHECK(viewer.locationAt(lastCharacter) == QStringLiteral("line %1").arg(lineCount));
+	bar.setSearchInterface(nullptr);
 }

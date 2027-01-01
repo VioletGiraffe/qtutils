@@ -107,7 +107,7 @@ struct MatchIndexRange
 // One match as a list of matches shows it
 struct MatchDescription
 {
-	QString location; // A line number, or an offset in binary data
+	QString location; // A line number, or an offset in binary data and where the lines are not counted
 	QString excerpt; // The match with some of its line around it
 	int64_t matchStart = 0; // In 'excerpt'
 	int64_t matchLength = 0;

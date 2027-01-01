@@ -2,16 +2,16 @@
 #include "ccharactercolumns.h"
 #include "assert/advanced_assert.h"
 #include "text/cbytesource.h"
+#include "text/clinebreakindex.h"
+#include "text/ctextblock.h"
 
 DISABLE_COMPILER_WARNINGS
-#include <QByteArray>
 #include <QByteArrayView>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <iterator>
 
-static constexpr int64_t charBytes = CTextBlockDecoder::maxCharBytes;
 // Kept for scrolling back and forth, unless the lines in use take more
 static constexpr size_t minLoadedPages = 4;
 
@@ -31,6 +31,13 @@ qsizetype CPagedText::Page::offsetOf(int64_t position) const
 	return std::ranges::lower_bound(positions, characterStart) - positions.begin();
 }
 
+std::optional<int64_t> CPagedText::Line::logicalLineNumber() const
+{
+	const int64_t numberInPage = text().logicalLineNumber(_line);
+	const bool startsLogicalLine = _line > 0 ? text().logicalLineNumber(_line - 1) != numberInPage : _page.startsLogicalLine;
+	return startsLogicalLine && _page.lineBreaksBefore ? std::optional{ *_page.lineBreaksBefore + numberInPage } : std::nullopt;
+}
+
 CPagedText::CPagedText(const CCharacterColumns& columns) :
 	_columns{ columns }
 {
@@ -41,7 +48,7 @@ void CPagedText::setText(const QString& text)
 {
 	_source.reset();
 	_pages.clear();
-	_pages.push_back(Page{ .index = 0, .start = 0, .end = text.size(), .text = CWrappedText{ _columns }, .positions = {} });
+	_pages.push_back(Page{ .index = 0, .start = 0, .end = text.size(), .startsLogicalLine = true, .lineBreaksBefore = 0, .text = CWrappedText{ _columns }, .positions = {} });
 	_pages.back().text.setText(text);
 	dropLines();
 }
@@ -97,34 +104,29 @@ std::optional<CPagedText::Page> CPagedText::readPage(int64_t index) const
 	const int64_t nominalStart = index * _pageSize;
 	const int64_t nominalEnd = std::min(nominalStart + _pageSize, textSize);
 
-	const int64_t blockStart = std::max<int64_t>(nominalStart - _decoder.boundaryContext(), 0) / charBytes * charBytes;
-	const int64_t blockEnd = std::min(nominalEnd + maxLineBreakDistance + 2 * charBytes, textSize); // Each of the two boundaries found below can be one character further on
-	const std::optional<QByteArray> block = _source->read(blockStart, blockEnd - blockStart);
+	const int64_t blockEnd = std::min(nominalEnd + maxLineBreakDistance + CTextBlockDecoder::maxCharBytes, textSize); // The first character past nominalEnd can start further on
+	const int64_t blockStart = std::max<int64_t>(nominalStart - CTextBlockDecoder::maxCharBytes, 0); // With the character before the page, which can be a line break
+	const std::optional<CTextBlock> block = CTextBlock::read(*_source, _decoder, blockStart, blockEnd);
 	if (!block)
 		return std::nullopt;
-	assert_and_return_r(block->size() == blockEnd - blockStart, std::nullopt);
-	const QByteArrayView bytes{ *block };
 
-	const auto pageStartFrom = [&](int64_t nominal) -> qsizetype {
-		const auto position = static_cast<qsizetype>(nominal - blockStart);
+	const auto pageStartFrom = [&](int64_t nominal) -> int64_t {
 		if (nominal == 0 || nominal == textSize)
-			return position;
+			return nominal;
 
-		const qsizetype from = _decoder.boundaryAtOrAfter(bytes, position);
-		const qsizetype to = _decoder.boundaryAtOrAfter(bytes, std::min<qsizetype>(from + maxLineBreakDistance, bytes.size()));
-		QString text;
-		_decoder.appendDecoded(bytes.sliced(from, to - from), text);
-		if (const qsizetype lineBreak = text.indexOf(u'\n'); lineBreak >= 0)
-			return from + _decoder.byteLength(bytes.sliced(from, to - from), lineBreak + 1);
-		return blockStart + to == textSize ? to : from; // The text's end ends its last line, too
+		const int64_t from = block->characterBoundary(nominal);
+		const int64_t to = block->characterBoundary(std::min(from + maxLineBreakDistance, textSize));
+		if (const qsizetype lineBreak = block->text(from, to).indexOf(u'\n'); lineBreak >= 0)
+			return from + _decoder.byteLength(block->bytes(from, to), lineBreak + 1);
+		return to == textSize ? to : from; // The text's end ends its last line, too
 	};
-	const qsizetype start = pageStartFrom(nominalStart);
-	const qsizetype end = pageStartFrom(nominalEnd);
-	const QByteArrayView pageBytes = bytes.sliced(start, end - start);
+	const int64_t start = pageStartFrom(nominalStart);
+	const int64_t end = pageStartFrom(nominalEnd);
+	const bool startsLogicalLine = start == 0 || block->text(start - CTextBlockDecoder::maxCharBytes, start).endsWith(u'\n');
+	const QByteArrayView pageBytes = block->bytes(start, end);
 
-	QString text;
-	_decoder.appendDecoded(pageBytes, text);
-	Page page{ .index = index, .start = blockStart + start, .end = blockStart + end, .text = CWrappedText{ _columns }, .positions = {} };
+	const QString text = block->text(start, end);
+	Page page{ .index = index, .start = start, .end = end, .startsLogicalLine = startsLogicalLine, .lineBreaksBefore = {}, .text = CWrappedText{ _columns }, .positions = {} };
 	if (text.size() != pageBytes.size()) // Else every character is one byte: none is more than one UTF-16 unit per byte
 	{
 		page.positions.reserve(static_cast<size_t>(text.size()) + 1);
@@ -230,6 +232,19 @@ void CPagedText::unloadFarFrom(int64_t position, qsizetype linesBefore, qsizetyp
 		else
 			break;
 	}
+}
+
+bool CPagedText::numberLines(const CLineBreakIndex& lineBreaks)
+{
+	bool numbered = false;
+	for (Page& page : _pages)
+	{
+		if (page.lineBreaksBefore)
+			continue;
+		page.lineBreaksBefore = lineBreaks.lineBreaksBefore(page.start);
+		numbered |= page.lineBreaksBefore.has_value();
+	}
+	return numbered;
 }
 
 qsizetype CPagedText::lineCount() const
@@ -356,15 +371,6 @@ std::optional<QString> CPagedText::textBetween(int64_t from, int64_t to) const
 	if (!_source)
 		return wholeText().text().mid(from, to - from);
 
-	const int64_t blockStart = std::max<int64_t>(from - _decoder.boundaryContext(), 0) / charBytes * charBytes;
-	const int64_t blockEnd = std::min(to + charBytes, size());
-	const std::optional<QByteArray> block = _source->read(blockStart, blockEnd - blockStart);
-	if (!block)
-		return std::nullopt;
-
-	const qsizetype start = _decoder.boundaryAtOrAfter(*block, static_cast<qsizetype>(from - blockStart));
-	const qsizetype end = _decoder.boundaryAtOrAfter(*block, static_cast<qsizetype>(to - blockStart));
-	QString text;
-	_decoder.appendDecoded(QByteArrayView{ *block }.sliced(start, end - start), text);
-	return text;
+	const std::optional<CTextBlock> block = CTextBlock::read(*_source, _decoder, from, to);
+	return block ? std::optional{ block->text(from, to) } : std::nullopt;
 }

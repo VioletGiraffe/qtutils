@@ -69,7 +69,7 @@ CTextBlockDecoder doubleByteDecoder()
 // Values that start, continue and break characters in every encoding
 QByteArray randomBytes(std::mt19937& random, qsizetype size)
 {
-	static constexpr std::array<uint8_t, 24> values{ 0x00, 0x00, 0x00, 0x01, 0x10, 0x11, 'a', 'b', 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC2, 0xD8, 0xDB, 0xDC, 0xDF, 0xE0, 0xED, 0xF0, 0xF4 };
+	static constexpr std::array<uint8_t, 26> values{ 0x00, 0x00, 0x00, 0x01, '\n', '\n', 0x10, 0x11, 'a', 'b', 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC2, 0xD8, 0xDB, 0xDC, 0xDF, 0xE0, 0xED, 0xF0, 0xF4 };
 	QByteArray bytes;
 	for (qsizetype i = 0; i < size; ++i)
 		bytes += static_cast<char>(values[random() % values.size()]);
@@ -98,6 +98,9 @@ TEST_CASE("Block decoder reads every byte through the table of an 8-bit encoding
 	table[0xCF] = u'П';
 	table['a'] = u'a';
 	CHECK(decoded(CTextBlockDecoder{ table }, "a\xCF") == QStringLiteral("aП"));
+
+	table[0x15] = table[0x85] = u'\n'; // As EBCDIC has it, not at 0x0A
+	CHECK(CTextBlockDecoder{ table }.lineBreakCount("a\x15\n\x85\x15") == 3);
 }
 
 TEST_CASE("Block decoder reads one and two byte characters of a double-byte encoding", "[textblockdecoder]")
@@ -156,6 +159,8 @@ TEST_CASE("Block decoder gives the same characters wherever the text is split", 
 		{
 			const QByteArray bytes = randomBytes(random, size);
 			const QString whole = decoded(decoder, bytes);
+			INFO("Decoder " << decoderIndex << ", bytes " << bytes.toHex(' '));
+			REQUIRE(decoder.lineBreakCount(bytes) == whole.count(u'\n'));
 
 			std::vector<qsizetype> boundaries;
 			for (qsizetype charCount = 0; charCount <= whole.size(); ++charCount)
@@ -173,7 +178,7 @@ TEST_CASE("Block decoder gives the same characters wherever the text is split", 
 				const qsizetype blockEnd = std::min(position + charBytes, size);
 				const qsizetype boundary = blockStart + decoder.boundaryAtOrAfter(QByteArrayView{ bytes }.sliced(blockStart, blockEnd - blockStart), position - blockStart);
 
-				INFO("Decoder " << decoderIndex << ", size " << size << ", position " << position << ", bytes " << bytes.toHex(' '));
+				INFO("Size " << size << ", position " << position);
 				REQUIRE(boundary == *std::ranges::lower_bound(boundaries, position));
 
 				const QString before = decoded(decoder, QByteArrayView{ bytes }.first(boundary));

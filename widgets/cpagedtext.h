@@ -16,6 +16,7 @@ RESTORE_COMPILER_WARNINGS
 
 class CByteSource;
 class CCharacterColumns;
+class CLineBreakIndex;
 
 // A text split into visual lines, either held whole or read from a CByteSource a page at a time, with a few pages in memory.
 //   Positions in the text are characters if it is held whole, and bytes if it is read. A position inside a character stands for that character.
@@ -26,6 +27,8 @@ class CCharacterColumns;
 class CPagedText
 {
 public:
+	// Measured on an i5-12600K, median of a jump to an unloaded place, file cached: 1.2 ms in ASCII, 3.6 ms in Cyrillic UTF-8.
+	// The time is proportional to the size. Jumping and painting together must fit a frame, as the scroll bar is dragged: 11 ms in Cyrillic.
 	static constexpr int64_t defaultPageSize = 256 * 1024;
 
 	// 'columns' must outlive this object
@@ -52,6 +55,10 @@ public:
 	bool load(int64_t position, qsizetype linesBefore, qsizetype linesAfter);
 	// Drops the pages that these loaded lines are not on, but for a few
 	void unloadFarFrom(int64_t position, qsizetype linesBefore, qsizetype linesAfter);
+
+	// Gives the loaded pages that have no line numbers yet theirs, as far as the line breaks before them are counted. True if any got them.
+	// A text held whole always has line numbers.
+	bool numberLines(const CLineBreakIndex& lineBreaks);
 
 	[[nodiscard]] qsizetype lineCount() const;
 	[[nodiscard]] int64_t lineStart(qsizetype line) const;
@@ -85,6 +92,8 @@ private:
 		int64_t index;
 		int64_t start;
 		int64_t end;
+		bool startsLogicalLine; // False where the page's start cuts one
+		std::optional<int64_t> lineBreaksBefore; // Empty until known: see numberLines()
 		CWrappedText text;
 		// The position of every character relative to 'start', and of the end. Both halves of a surrogate pair have the same. Empty if that is the character's offset.
 		std::vector<uint32_t> positions;
@@ -105,6 +114,8 @@ public:
 		[[nodiscard]] qsizetype index() const { return _line; }
 		// The position of a character of text()
 		[[nodiscard]] int64_t positionOf(qsizetype offset) const { return _page.positionOf(offset); }
+		// The 1-based number in the whole text. Empty if the line goes on from the one before it, or has no number yet: see numberLines().
+		[[nodiscard]] std::optional<int64_t> logicalLineNumber() const;
 
 	private:
 		const Page& _page;

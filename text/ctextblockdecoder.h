@@ -45,6 +45,8 @@ public:
 	void appendDecoded(QByteArrayView bytes, QString& text) const;
 	// The number of bytes that the first 'charCount' UTF-16 units of the decoded 'bytes' take. 'bytes' must start at a character boundary, and the units must not end inside a surrogate pair.
 	[[nodiscard]] qsizetype byteLength(QByteArrayView bytes, qsizetype charCount) const;
+	// The number of line feeds. 'bytes' must start and end at character boundaries.
+	[[nodiscard]] qsizetype lineBreakCount(QByteArrayView bytes) const;
 
 private:
 	std::variant<Unicode, ByteTable, std::shared_ptr<const DoubleByteTable>> _encoding;

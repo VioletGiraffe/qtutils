@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ctextblock.h"
 #include "ctextblockdecoder.h"
 #include "ctextmatcher.h"
 
@@ -29,6 +30,7 @@ public:
 		std::vector<MatchRange> ranges;
 		int64_t nextFrom = 0; // Where the next range starts: at the searched one's end, or past it when a match or a character goes over that end
 		bool gaveUp = false; // The regex search failed on the range, as in FindResult::GaveUp: matches may be missing
+		CTextBlock block; // What was read: the range, up to nextFrom at least, and some of the text around it
 	};
 	// The matches starting in [from, to), as a forward search from 'from' steps through them. Loads the range, so its size sets the memory used.
 	// nullopt when the content could not be read.

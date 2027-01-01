@@ -2,6 +2,8 @@
 #include "widgets/clightningfastviewer.h"
 #include "widgets/cpagedtext.h"
 #include "text/cbytesource.h"
+#include "text/clinebreakindex.h"
+#include "text/ctextblock.h"
 #include "qtcore_helpers/catch_qt.hpp"
 
 
@@ -250,6 +252,73 @@ TEST_CASE("The last line is not cut for lack of a line break", "[pagedtext]")
 		CHECK(lineOf(paged, paged.lineOfPosition(before + 5)).text == QString::fromLatin1(lastLine));
 		CHECK(paged.startOfLastLines(1) == before);
 	}
+}
+
+TEST_CASE("The lines of a text read in pages are numbered once they are counted", "[pagedtext]")
+{
+	const auto seed = std::random_device{}();
+	CAPTURE(seed);
+	std::mt19937 random{ seed };
+	const qsizetype maxLineSize = GENERATE(qsizetype{ 10 }, 3 * pageSize); // Some pages start in the middle of a line that long
+	const qsizetype maxColumns = GENERATE(qsizetype{ 9 }, CWrappedText::noWrapping);
+
+	const CCharacterColumns columns = fixedPitchColumns();
+	QString text = randomText(random, 5000, maxLineSize);
+	if (maxLineSize > pageSize)
+		text += QString{ 1000, u'x' } + QStringLiteral("\nlast");
+	const auto source = std::make_shared<TextSource>(text.toUtf8());
+	const CTextBlockDecoder decoder{ CTextBlockDecoder::Unicode::Utf8 };
+	CPagedText paged{ columns };
+	paged.setSource(source, decoder, pageSize);
+	paged.wrap(maxColumns);
+	CLineBreakIndex lineBreaks{ source, decoder };
+
+	REQUIRE(paged.load(0, 0, 0));
+	CHECK(paged.numberLines(lineBreaks));
+	CHECK(!paged.numberLines(lineBreaks)); // No others
+	CHECK(paged.line(0).logicalLineNumber() == 1);
+	REQUIRE(paged.load(source->size() - 1, 0, 0));
+	CHECK(!paged.numberLines(lineBreaks)); // Not counted that far
+	CHECK(!paged.line(0).logicalLineNumber());
+
+	const std::optional<CTextBlock> wholeText = CTextBlock::read(*source, decoder, 0, source->size());
+	REQUIRE(wholeText);
+	lineBreaks.addParts(CLineBreakIndex::countParts(*wholeText, 0, source->size()));
+	CHECK(paged.numberLines(lineBreaks));
+	for (int64_t position = 0; position < source->size(); )
+	{
+		REQUIRE(paged.load(position, 0, 0));
+		paged.numberLines(lineBreaks);
+		const qsizetype line = paged.lineOfPosition(position);
+		const int64_t start = paged.lineStart(line);
+		const bool startsLogicalLine = start == 0 || source->bytes[start - 1] == '\n';
+		CAPTURE(start);
+		REQUIRE(paged.line(line).logicalLineNumber() == (startsLogicalLine ? std::optional{ source->bytes.first(start).count('\n') + 1 } : std::nullopt));
+		position = paged.lineEnd(line);
+	}
+}
+
+TEST_CASE("A long line that starts where a page does is numbered", "[pagedtext]")
+{
+	const auto [encoding, charSize] = GENERATE(std::pair{ Encoding{ CTextBlockDecoder::Unicode::Utf8, QStringConverter::Utf8 }, 1 }, std::pair{ Encoding{ CTextBlockDecoder::Unicode::Utf16LE, QStringConverter::Utf16LE }, 2 }, std::pair{ Encoding{ CTextBlockDecoder::Unicode::Utf32BE, QStringConverter::Utf32BE }, 4 });
+	const QString text = QString{ pageSize / charSize - 1, u'a' } + u'\n' + QString{ 3 * pageSize, u'x' };
+	const auto source = std::make_shared<TextSource>(encoded(text, encoding));
+	const CTextBlockDecoder decoder{ encoding.decoder };
+	const CCharacterColumns columns = fixedPitchColumns();
+	CPagedText paged{ columns };
+	paged.setSource(source, decoder, pageSize);
+	paged.wrap(CWrappedText::noWrapping);
+	CLineBreakIndex lineBreaks{ source, decoder };
+	const std::optional<CTextBlock> wholeText = CTextBlock::read(*source, decoder, 0, source->size());
+	REQUIRE(wholeText);
+	lineBreaks.addParts(CLineBreakIndex::countParts(*wholeText, 0, source->size()));
+
+	REQUIRE(paged.load(pageSize, 0, 1));
+	paged.numberLines(lineBreaks);
+	const qsizetype line = paged.lineOfPosition(pageSize);
+	REQUIRE(paged.lineStart(line) == pageSize);
+	CHECK(paged.line(line).logicalLineNumber() == 2);
+	CHECK(!paged.line(line + 1).logicalLineNumber()); // Goes on with the same line
 }
 
 TEST_CASE("A page is read once and stays until it is unloaded", "[pagedtext]")

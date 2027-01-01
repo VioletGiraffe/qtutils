@@ -283,3 +283,24 @@ qsizetype CTextBlockDecoder::byteLength(QByteArrayView bytes, qsizetype charCoun
 		return std::min(charCount * 2, bytes.size());
 	return byteLengthOfChars(bytes, charCount, [bigEndian = isBigEndian(encoding)](const uint8_t* data, qsizetype available) { return utf32CharAt(data, available, bigEndian); });
 }
+
+qsizetype CTextBlockDecoder::lineBreakCount(QByteArrayView bytes) const
+{
+	// Counting bytes takes much less time than decoding, where no longer character has such a byte in it
+	if (const Unicode* const unicode = std::get_if<Unicode>(&_encoding); unicode && *unicode == Unicode::Utf8)
+		return std::count(bytes.begin(), bytes.end(), '\n');
+	if (const ByteTable* const byteTable = std::get_if<ByteTable>(&_encoding))
+	{
+		qsizetype count = 0;
+		for (size_t byte = 0; byte < byteTable->size(); ++byte) // One byte value is a line feed, or few
+		{
+			if ((*byteTable)[byte] == u'\n')
+				count += std::count(bytes.begin(), bytes.end(), static_cast<char>(byte));
+		}
+		return count;
+	}
+
+	QString text;
+	appendDecoded(bytes, text);
+	return text.count(u'\n');
+}

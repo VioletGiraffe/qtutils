@@ -35,9 +35,11 @@ RESTORE_COMPILER_WARNINGS
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -88,7 +90,7 @@ private:
 
 CBackgroundTextSearch searchIn(std::shared_ptr<const CByteSource> source)
 {
-	return CBackgroundTextSearch{ std::move(source), CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, [] {} };
+	return CBackgroundTextSearch{ std::move(source), CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, CBackgroundTextSearch::LineCount::Off, [] {} };
 }
 
 CBackgroundTextSearch::FindOutcome find(CBackgroundTextSearch& search, const Pattern& pattern, QTextDocument::FindFlags flags, int64_t from, bool wrapAround)
@@ -220,7 +222,7 @@ TEST_CASE("Background search reports whenever it has results to take", "[backgro
 	const int64_t size = GENERATE(as<int64_t>{}, 0, 20 * MB);
 	const auto source = std::make_shared<NeedleSource>(size, size > 0 ? std::vector<int64_t>{ 100, size - 100 } : std::vector<int64_t>{});
 	std::atomic<int> reports = 0;
-	CBackgroundTextSearch search{ source, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, [&reports] { ++reports; } };
+	CBackgroundTextSearch search{ source, CTextBlockDecoder::latin1(), CTextMatcher::WordChars::Ascii, CBackgroundTextSearch::LineCount::Off, [&reports] { ++reports; } };
 	auto waitForReport = [&reports, taken = 0]() mutable {
 		stepUntil([&] { return reports > taken; }, [](bool reported) { return reported; });
 		++taken;
@@ -243,6 +245,133 @@ TEST_CASE("Background search reports whenever it has results to take", "[backgro
 		search.continueCount(counting);
 	}
 	CHECK(counting.total == (size > 0 ? 2 : 0));
+}
+
+namespace {
+
+constexpr int numberedLineSize = 16;
+
+// Lines of numberedLineSize bytes that start with their number, from 0
+QByteArray numberedLines(int count)
+{
+	QByteArray lines;
+	lines.reserve(static_cast<qsizetype>(count) * numberedLineSize);
+	for (int i = 0; i < count; ++i)
+		lines += QByteArray::number(i).leftJustified(numberedLineSize - 1, ' ') + '\n';
+	return lines;
+}
+
+CBackgroundTextSearch searchAndCountLinesIn(std::shared_ptr<const CByteSource> source, std::function<void ()> onStepFinished = [] {})
+{
+	return CBackgroundTextSearch{ std::move(source), CTextBlockDecoder{ CTextBlockDecoder::Unicode::Utf8 }, CTextMatcher::WordChars::Unicode, CBackgroundTextSearch::LineCount::On, std::move(onStepFinished) };
+}
+
+} // namespace
+
+TEST_CASE("Background line count goes as far as asked and a match count takes it to the end", "[backgroundsearch][count]")
+{
+	constexpr int lineCount = 400'000;
+	const auto source = std::make_shared<CByteArraySource>(numberedLines(lineCount));
+	std::atomic<int> reports = 0;
+	CBackgroundTextSearch search = searchAndCountLinesIn(source, [&reports] { ++reports; });
+
+	constexpr int64_t target = 2 * MB + 5;
+	search.continueLineCount(target);
+	for (int taken = 0; search.lineBreaks().countedUpTo() < target; ++taken)
+	{
+		stepUntil([&] { return reports > taken; }, [](bool reported) { return reported; });
+		search.continueLineCount(target);
+	}
+	CHECK(search.lineBreaks().countedUpTo() == target);
+	CHECK(search.lineBreaks().countedLineBreaks() == target / numberedLineSize);
+	const int reportsBefore = reports;
+	search.continueLineCount(target); // Nothing more to do
+	CHECK(reports == reportsBefore);
+
+	MatchCounting counting{ QStringLiteral("99 "), {} };
+	waitForCount([&] { search.continueCount(counting); return counting.count(source->size(), std::nullopt); });
+	CHECK(search.lineBreaks().countedUpTo() == source->size());
+	CHECK(search.lineBreaks().countedLineBreaks() == lineCount);
+}
+
+TEST_CASE("Searches and a line count that interrupt each other lose nothing", "[backgroundsearch][find][count]")
+{
+	const auto seed = std::random_device{}();
+	CAPTURE(seed);
+	std::mt19937 random{ seed };
+	constexpr int lineCount = 300'000;
+	const auto source = std::make_shared<CByteArraySource>(numberedLines(lineCount));
+	CBackgroundTextSearch search = searchAndCountLinesIn(source);
+	MatchCounting countings[]{ { QStringLiteral("99 "), {} }, { QStringLiteral("7"), {} } };
+
+	for (int i = 0; i < 300; ++i)
+	{
+		switch (random() % 8)
+		{
+		case 0:
+			search.startFind(QStringLiteral("299999"), {}, static_cast<int64_t>(random() % static_cast<size_t>(source->size())), true);
+			break;
+		case 1:
+			search.stopFind();
+			break;
+		case 2:
+		case 3:
+			if (search.findInProgress())
+			{
+				if (const auto outcome = search.continueFind(); outcome.result != FindResult::Searching)
+					REQUIRE(outcome.match.start == 299'999 * numberedLineSize);
+			}
+			break;
+		case 4:
+		case 5:
+			search.continueCount(countings[random() % 20 == 0 ? 1 : 0]);
+			break;
+		default:
+			search.continueLineCount(static_cast<int64_t>(random() % static_cast<size_t>(source->size())));
+			break;
+		}
+		if (random() % 3 == 0)
+			std::this_thread::sleep_for(std::chrono::microseconds{ random() % 2000 });
+		REQUIRE(search.lineBreaks().countedLineBreaks() == search.lineBreaks().countedUpTo() / numberedLineSize);
+	}
+
+	search.stopFind();
+	for (MatchCounting& counting : countings)
+	{
+		MatchCounting uninterrupted{ counting.pattern, {} };
+		CBackgroundTextSearch otherSearch = searchIn(source);
+		const int64_t total = waitForCount([&] { otherSearch.continueCount(uninterrupted); return uninterrupted.count(source->size(), std::nullopt); }).total;
+		CHECK(waitForCount([&] { search.continueCount(counting); return counting.count(source->size(), std::nullopt); }).total == total);
+	}
+	CHECK(search.lineBreaks().countedLineBreaks() == lineCount);
+}
+
+TEST_CASE("Background line count does not try to read the same place again and again", "[backgroundsearch][count]")
+{
+	const auto source = std::make_shared<NeedleSource>(5 * MB, std::vector<int64_t>{});
+	source->readableSize = 2 * MB;
+	CBackgroundTextSearch search = searchAndCountLinesIn(source);
+	const auto countUpTo = [&](int64_t target, auto isDone) {
+		stepUntil([&] { search.continueLineCount(target); return search.lineBreaks().countedUpTo(); }, isDone);
+	};
+	const auto waitForSteps = [&] {
+		for (int i = 0; i < 20; ++i)
+		{
+			search.continueLineCount(3 * MB);
+			std::this_thread::sleep_for(std::chrono::milliseconds{ 5 });
+		}
+	};
+
+	countUpTo(3 * MB, [](int64_t counted) { return counted > MB; });
+	waitForSteps();
+	CHECK(search.lineBreaks().countedUpTo() <= 2 * MB);
+
+	source->readableSize = 5 * MB;
+	source->largestRead = 0;
+	waitForSteps();
+	CHECK(source->largestRead == 0);
+	search.continueLineCount(4 * MB, true);
+	countUpTo(4 * MB, [](int64_t counted) { return counted == 4 * MB; });
 }
 
 static void showSized(QWidget& widget)

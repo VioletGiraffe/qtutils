@@ -1,5 +1,6 @@
 #pragma once
 
+#include "clinebreakindex.h"
 #include "ctextblockdecoder.h"
 #include "ctextmatcher.h"
 
@@ -24,15 +25,17 @@ RESTORE_COMPILER_WARNINGS
 class CByteSource;
 class CTextBlockSearch;
 
-// Finds and counts matches in content read in blocks, on a thread of its own, for a UI that takes the results. Positions are byte offsets. Call from one thread only.
-//   The thread runs for one step at a time, a fraction of a second at most. continueFind() and continueCount() take the finished step's result and start the next step.
-//   Starting and stopping a find, counting another pattern and destruction wait for the block being read or searched.
+// Finds and counts matches, and counts lines, in content read in blocks, on a thread of its own, for a UI that takes the results. Positions are byte offsets. Call from one thread only.
+//   The thread runs for one step at a time, a fraction of a second at most. continueFind(), continueCount() and continueLineCount() take the finished step's result and start the next step.
+//   Starting and stopping a find, a match count that takes the thread from a line count or from the count of another pattern, and destruction wait for the block being read or searched.
 class CBackgroundTextSearch
 {
 public:
-	// onStepFinished: called each time continueFind() or continueCount() has more to take, or the step of a dropped search has ended.
+	enum class LineCount { Off, On };
+	// LineCount::On: continueLineCount() can be called, and a match count counts the line breaks it gets past, too.
+	// onStepFinished: called each time there is more to take for any of the continue functions, or a dropped step has ended.
 	//   Runs on the search's thread or within a call to this class, and must only notify the UI: see CBackgroundTask::start().
-	CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars, std::function<void ()> onStepFinished);
+	CBackgroundTextSearch(std::shared_ptr<const CByteSource> source, const CTextBlockDecoder& decoder, CTextMatcher::WordChars wordChars, LineCount lineCount, std::function<void ()> onStepFinished);
 	~CBackgroundTextSearch();
 
 	// Starts a find for the match nearest to 'from': forward, the first starting at or after it; backward, the last starting before it.
@@ -55,11 +58,18 @@ public:
 	// Does nothing while a find is in progress.
 	void continueCount(MatchCounting& counting);
 
+	// Goes on counting line breaks up to the position at least. Does nothing while a find or a step of a match count is in progress.
+	// After a read failure, goes on only with retryAfterFailure: a call after each step would otherwise read the same place without end.
+	void continueLineCount(int64_t upTo, bool retryAfterFailure = false);
+	// Requires LineCount::On
+	[[nodiscard]] const CLineBreakIndex& lineBreaks() const { return *_lineBreaks; }
+
 private:
 	struct Step
 	{
 		std::vector<MatchRange> matches;
-		int64_t reached = 0; // The position the step searched up to, or down to for a backward find
+		std::vector<CLineBreakIndex::Part> lineBreaks; // Of the text from _lineBreaks->countedUpTo() on
+		int64_t reached = 0; // The position the step got up to, or down to for a backward find
 		bool gaveUp = false; // As in FindResult::GaveUp
 		bool readFailed = false;
 	};
@@ -86,16 +96,24 @@ private:
 		QTextDocument::FindFlags flags;
 		int64_t from = 0;
 		std::shared_ptr<const CTextBlockSearch> search;
+		std::optional<Step> finishedStep; // Until continueCount() takes it, while line counting has the thread
 	};
 
 	[[nodiscard]] std::shared_ptr<const CTextBlockSearch> searchFor(const MatchCounting::Pattern& pattern, QTextDocument::FindFlags flags) const;
 	// Searches on from _find->position, after wrapping around if that part is done. False when everything is searched.
 	[[nodiscard]] bool startFindStep();
-	// The result of the finished step. A step that failed, e.g. for lack of memory, counts as a read failure.
-	[[nodiscard]] Step takeStep();
+	// payload: as in CBackgroundTask::start(). Requires the previous step to be taken or dropped.
+	template <typename Payload>
+	void startStep(Payload&& payload);
+	// The result of the finished step. A step that failed, e.g. for lack of memory, counts as a read failure. Adds the line breaks it counted to _lineBreaks.
+	Step takeStep();
+	// Ends the step, if any, and loses what it found but not the line breaks it counted
+	void dropStep();
 
-	[[nodiscard]] static Step searchForward(const CTextBlockSearch& search, int64_t from, int64_t end, bool firstMatchOnly, const std::atomic<bool>& cancelled);
+	// linesCountedUpTo: counts the line breaks from there on, too. Must not be before 'from'.
+	[[nodiscard]] static Step searchForward(const CTextBlockSearch& search, int64_t from, int64_t end, bool firstMatchOnly, std::optional<int64_t> linesCountedUpTo, const std::atomic<bool>& cancelled);
 	[[nodiscard]] static Step searchBackward(const CTextBlockSearch& search, int64_t from, int64_t end, const std::atomic<bool>& cancelled);
+	[[nodiscard]] static Step countLineBreaks(const CByteSource& source, const CTextBlockDecoder& decoder, int64_t from, int64_t end, const std::atomic<bool>& cancelled);
 
 private:
 	const std::shared_ptr<const CByteSource> _source;
@@ -105,6 +123,8 @@ private:
 
 	std::optional<Find> _find;
 	std::optional<Count> _count; // The last step of a count, running or not taken yet; empty while _find has a value
-	// The step of _find or _count. Last: destroyed first, joining the thread.
+	std::optional<CLineBreakIndex> _lineBreaks; // Empty with LineCount::Off
+	bool _lineCountFailed = false; // The last step that only counted lines could not read the content
+	// The step of _find, otherwise of _count if that has no finishedStep, otherwise one that only counts lines. Last: destroyed first, joining the thread.
 	std::optional<CBackgroundTask<Step>> _step;
 };
