@@ -19,6 +19,19 @@ inline constexpr bool isPrintableAscii(char16_t code)
 	return code >= 0x20 && code < 0x7F;
 }
 
+// True for characters that must be painted as a stand-in: no glyph, or a glyph that shows nothing.
+[[nodiscard]] inline bool isSubstituted(QChar ch)
+{
+	const char16_t code = ch.unicode();
+	if (code < 0x20 || code == 0x7F || (code >= 0x80 && code <= 0x9F))
+		return true;
+	if (code == 0xA0 || code == 0xAD) // No-break space and soft hyphen: nominally printable, invisible in practice
+		return true;
+
+	const auto category = ch.category();
+	return category == QChar::Other_Format || category == QChar::Separator_Line || category == QChar::Separator_Paragraph;
+}
+
 // The CP437 glyphs for the C0 controls, as a DOS-era dump showed them.
 // Slot 0 is ours, not CP437's: CP437 draws NUL as a blank, which would be indistinguishable from a space.
 inline constexpr char16_t cp437ControlGlyphs[0x20] = {

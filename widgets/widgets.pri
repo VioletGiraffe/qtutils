@@ -24,6 +24,8 @@ HEADERS += \
     $$PWD/cpersistenceenabler.h \
     $$PWD/cpersistentwindow.h \
     $$PWD/ctabstrip.h \
+    $$PWD/ccharactercolumns.h \
+    $$PWD/cwrappedtext.h \
     $$PWD/clightningfastviewer.h \
     $$PWD/clightningfastviewer_glyphs.h
 
@@ -50,4 +52,6 @@ SOURCES += \
     $$PWD/layouts/coverlaylayout.cpp \
     $$PWD/cpersistenceenabler.cpp \
     $$PWD/ctabstrip.cpp \
+    $$PWD/ccharactercolumns.cpp \
+    $$PWD/cwrappedtext.cpp \
     $$PWD/clightningfastviewer.cpp

@@ -65,4 +65,5 @@ SOURCES += \
 	texteditsearch_test.cpp \
 	textmatcher_test.cpp \
 	wheelstepcounter_test.cpp \
-	widgetutils_test.cpp
+	widgetutils_test.cpp \
+	wrappedtext_test.cpp

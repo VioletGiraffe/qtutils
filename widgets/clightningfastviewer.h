@@ -1,7 +1,9 @@
 #pragma once
 
+#include "ccharactercolumns.h"
 #include "clightningfastviewer_glyphs.h"
 #include "cscrollbarmarks.h"
+#include "cwrappedtext.h"
 #include "findresult.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -20,8 +22,6 @@ RESTORE_COMPILER_WARNINGS
 #include <functional>
 #include <memory>
 #include <optional>
-#include <utility>
-#include <vector>
 
 class CBackgroundTextSearch;
 class CByteSource;
@@ -275,31 +275,10 @@ private:
 	void drawTextLine(QPainter& painter, const TextColors& colors, qsizetype lineIndex, int y);
 	[[nodiscard]] qsizetype textPosToOffset(const QPoint& pos) const;
 
-	// An offset in a line, and the display column it starts at
-	struct ColumnPosition
-	{
-		qsizetype offset;
-		qsizetype column;
-	};
-	// Where to start measuring a line's columns: the last checkpoint in it that isReached accepts, or the line's start.
-	// isReached(position) must hold up to some position in the line and for none after it.
-	template <typename IsReached>
-	[[nodiscard]] ColumnPosition measuringStart(qsizetype line, IsReached isReached) const;
-	// Offset in the line whose columns cover targetColumn, or the line's last offset when the column is past its end
-	[[nodiscard]] qsizetype offsetAtColumn(qsizetype line, qsizetype targetColumn) const;
-	// Display column at which 'offset' starts. 'line' must be the one containing it.
-	[[nodiscard]] qsizetype columnOfOffset(qsizetype line, qsizetype offset) const;
-	// The display columns [first, second) the match covers in a line it overlaps; a line break counts as one
-	[[nodiscard]] std::pair<qsizetype, qsizetype> matchColumnsInLine(qsizetype line, MatchRange match) const;
 	// Offset lineDelta lines away from the one holding fromOffset, at 'column'. Derives 'column' from fromOffset when it is negative on entry.
 	[[nodiscard]] qsizetype offsetLinesAway(qsizetype fromOffset, qsizetype lineDelta, qsizetype& column) const;
 
-	// Columns occupied by ch starting at the given column. 'next' is the following character, which resolves CR-LF and surrogate pairs.
-	[[nodiscard]] int columnsForChar(QChar ch, QChar next, qsizetype column) const;
-	[[nodiscard]] int columnsForNonAsciiChar(QChar ch) const;
-
 	void rebuildLineIndexIfNeeded();
-	[[nodiscard]] qsizetype findLineContainingOffset(qsizetype offset) const;
 
 private:
 	Mode _mode = Mode::Hex;
@@ -316,26 +295,15 @@ private:
 	qsizetype _bytesPerLine = 16;
 
 	// Text mode data
-	QString _text;
-	// Visual line starts, with a trailing sentinel equal to _text.size(): line i spans [_lineOffsets[i], _lineOffsets[i + 1]).
-	std::vector<qsizetype> _lineOffsets;
-	// 1-based number of the logical line each visual line belongs to; one entry per visual line, no sentinel
-	std::vector<uint32_t> _logicalLineNumbers;
-	// Positions within the lines longer than columnCheckpointInterval, in order: finding a column there need not measure the line from its start.
-	std::vector<ColumnPosition> _columnCheckpoints;
-	qsizetype _logicalLineCount = 0; // Counted by setText: the label column's width follows it, and the wrap width follows that
-	qsizetype _maxLineColumns = 0;
-	qsizetype _wrappedForMaxColumns = -1; // Line width the index was built for; -1 while the index is stale
+	CCharacterColumns _characterColumns;
+	CWrappedText _wrappedText;
 	bool _wordWrap = true;
 
 	// Common display data
 	int _lineHeight = 0;
 	int _charWidth = 0;
-	int _tabWidth = 4;
 	qsizetype _linesPerScrollStep = 1; // More than one where the vertical scroll bar could not count the lines
 	int _lineLabelColumnWidth = 0; // The band alone, both modes, in viewport coordinates: the content starts a margin further right
-	// Columns per BMP code point, memoized. Empty until the first non-ASCII character, cleared on font change.
-	mutable std::vector<uint8_t> _charColumns;
 	QString _paintScratch; // Reused by both painters: QPainter::drawText has no QStringView overload. Emptied with resize(0), which keeps the buffer.
 
 	GlyphSubstitution::Table _glyphs; // Rebuilt on every font change

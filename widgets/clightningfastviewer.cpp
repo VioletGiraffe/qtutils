@@ -27,11 +27,12 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
-#include <iterator>
 #include <limits>
 #include <memory>
+#include <utility>
 
 using GlyphSubstitution::isPrintableAscii;
+using GlyphSubstitution::isSubstituted;
 
 static constexpr char hexChars[] = "0123456789ABCDEF";
 static constexpr int autoScrollIntervalMs = 50;
@@ -39,8 +40,6 @@ static constexpr int autoScrollIntervalMs = 50;
 static constexpr int maxScrollSteps = std::numeric_limits<int>::max() - 1'000'000;
 // Bytes or characters that one copy may put on the clipboard
 static constexpr qsizetype maxCopiedSize = 64 * 1024 * 1024;
-// Characters between the column checkpoints of a line
-static constexpr qsizetype columnCheckpointInterval = 4096;
 
 namespace Layout {
 	static constexpr int OFFSET_SUFFIX_CHARS = 1; // ":"
@@ -61,9 +60,6 @@ namespace Layout {
 	static constexpr int BAND_LIGHTNESS_LIFT_PERCENT = 80;
 	// Band on a light surface: a share off every channel, which leaves hue and saturation untouched
 	static constexpr int BAND_SHADE_PERCENT = 12;
-
-	// Line width used when word wrap is off: never reached, and constant, so resizing cannot invalidate the index.
-	static constexpr qsizetype NO_WRAP_COLUMNS = std::numeric_limits<qsizetype>::max();
 }
 
 namespace {
@@ -122,19 +118,6 @@ int lineLabelColumnWidth(int digits, int charWidth)
 
 } // namespace
 
-// True for characters that must be painted as a stand-in: no glyph, or a glyph that shows nothing.
-static bool isSubstituted(QChar ch)
-{
-	const char16_t code = ch.unicode();
-	if (code < 0x20 || code == 0x7F || (code >= 0x80 && code <= 0x9F))
-		return true;
-	if (code == 0xA0 || code == 0xAD) // No-break space and soft hyphen: nominally printable, invisible in practice
-		return true;
-
-	const auto category = ch.category();
-	return category == QChar::Other_Format || category == QChar::Separator_Line || category == QChar::Separator_Paragraph;
-}
-
 static QFont scaledToCapitalHeight(QFont font, const QFont& reference)
 {
 	const int referenceHeight = QFontMetrics{ reference }.boundingRect(QChar{ 'M' }).height();
@@ -177,7 +160,7 @@ QFont CLightningFastViewerWidget::preferredFixedFont(const QFont& reference)
 }
 
 CLightningFastViewerWidget::CLightningFastViewerWidget(QWidget* parent)
-	: QAbstractScrollArea(parent), _fontMetrics(font())
+	: QAbstractScrollArea(parent), _fontMetrics(font()), _characterColumns{ QFontMetrics{ font() } }, _wrappedText{ _characterColumns }
 {
 	setFont(preferredFixedFont(font()));
 	updateFontMetrics(); // Not redundant with the FontChange handler: setFont skips the event when the font already equals the new one
@@ -208,8 +191,7 @@ void CLightningFastViewerWidget::setData(std::shared_ptr<const CByteSource> byte
 		}, Qt::QueuedConnection);
 	});
 	_bytes = std::move(bytes);
-	_text.clear();
-	_logicalLineCount = 0;
+	_wrappedText.setText({});
 
 	contentChanged();
 }
@@ -217,14 +199,9 @@ void CLightningFastViewerWidget::setData(std::shared_ptr<const CByteSource> byte
 void CLightningFastViewerWidget::setText(const QString& text)
 {
 	_mode = Mode::Text;
-	_text = text;
+	_wrappedText.setText(text);
 	_backgroundSearch.reset();
 	_bytes.reset();
-
-	// The largest number the labels will show. Counted here rather than while indexing: the index is built to a wrap width the label column takes its share of.
-	// Counted as char16_t, not QChar: std::count only takes its vectorized path over integral elements.
-	const char16_t* const chars = reinterpret_cast<const char16_t*>(_text.constData());
-	_logicalLineCount = std::count(chars, chars + _text.size(), u'\n') + (_text.isEmpty() || _text.endsWith(u'\n') ? 0 : 1);
 
 	contentChanged();
 }
@@ -243,11 +220,11 @@ void CLightningFastViewerWidget::setWordWrap(bool enabled)
 void CLightningFastViewerWidget::setTabWidth(int columns)
 {
 	const int tabWidth = qMax(1, columns);
-	if (_tabWidth == tabWidth)
+	if (_characterColumns.tabWidth() == tabWidth)
 		return;
 
-	_tabWidth = tabWidth;
-	_wrappedForMaxColumns = -1;
+	_characterColumns.setTabWidth(tabWidth);
+	_wrappedText.dropLines();
 	rebuildLineIndexIfNeeded();
 	updateLayoutAndScrollBars();
 	viewport()->update();
@@ -263,11 +240,6 @@ void CLightningFastViewerWidget::contentChanged()
 	_matchCounting.reset();
 	_currentMatch.reset();
 	_scrollBarMarks->setMarks(nullptr, std::nullopt);
-	_lineOffsets.clear();
-	_logicalLineNumbers.clear();
-	_columnCheckpoints.clear();
-	_maxLineColumns = 0;
-	_wrappedForMaxColumns = -1;
 
 	verticalScrollBar()->setValue(0);
 	horizontalScrollBar()->setValue(0);
@@ -342,7 +314,7 @@ void CLightningFastViewerWidget::drawCurrentMatchFrame(QPainter& painter, MatchR
 		}
 		else
 		{
-			const auto [fromColumn, toColumn] = matchColumnsInLine(line, match);
+			const auto [fromColumn, toColumn] = _wrappedText.columnsOfRange(line, match.start, matchEnd);
 			frameCells(line, static_cast<int>(fromColumn) * _charWidth, static_cast<int>(toColumn) * _charWidth);
 		}
 	}
@@ -362,8 +334,8 @@ void CLightningFastViewerWidget::drawLineLabelColumn(QPainter& painter, qsizetyp
 		QString label;
 		if (_mode == Mode::Hex)
 			label = QString::number(line * _bytesPerLine) + QChar(':');
-		else if (line == 0 || _logicalLineNumbers[line] != _logicalLineNumbers[line - 1])
-			label = QString::number(_logicalLineNumbers[line]);
+		else if (line == 0 || _wrappedText.logicalLineNumber(line) != _wrappedText.logicalLineNumber(line - 1))
+			label = QString::number(_wrappedText.logicalLineNumber(line));
 		else
 			continue; // A wrapped continuation carries no number of its own
 
@@ -567,16 +539,15 @@ void CLightningFastViewerWidget::mouseDoubleClickEvent(QMouseEvent* event)
 		else
 		{
 			const qsizetype offset = textPosToOffset(event->pos());
-			if (offset >= 0 && offset < _text.size())
+			const QString& text = _wrappedText.text();
+			if (offset >= 0 && offset < text.size())
 			{
-				const QChar* const chars = _text.constData(); // QString::operator[] is the detaching overload here
-
 				qsizetype start = offset;
 				qsizetype end = offset + 1;
 
-				while (start > 0 && chars[start - 1].isLetterOrNumber())
+				while (start > 0 && text[start - 1].isLetterOrNumber())
 					--start;
-				while (end < _text.size() && chars[end].isLetterOrNumber())
+				while (end < text.size() && text[end].isLetterOrNumber())
 					++end;
 
 				_selection.selectRange(start, end - start, Region::Ascii);
@@ -657,10 +628,10 @@ void CLightningFastViewerWidget::keyPressEvent(QKeyEvent* event)
 		else
 		{
 			// Find start of current line
-			const qsizetype currentLine = findLineContainingOffset(cursorPos);
+			const qsizetype currentLine = _wrappedText.lineOfOffset(cursorPos);
 			if (currentLine >= 0)
 			{
-				newPos = _lineOffsets[currentLine];
+				newPos = _wrappedText.lineStart(currentLine);
 			}
 		}
 		break;
@@ -677,10 +648,10 @@ void CLightningFastViewerWidget::keyPressEvent(QKeyEvent* event)
 		else
 		{
 			// Find end of current line
-			const qsizetype currentLine = findLineContainingOffset(cursorPos);
+			const qsizetype currentLine = _wrappedText.lineOfOffset(cursorPos);
 			if (currentLine >= 0)
 			{
-				newPos = qMin(maxOffset, _lineOffsets[currentLine + 1] - 1);
+				newPos = qMin(maxOffset, _wrappedText.lineEnd(currentLine) - 1);
 			}
 		}
 		break;
@@ -709,7 +680,7 @@ qsizetype CLightningFastViewerWidget::totalLines() const
 	}
 	else
 	{
-		return _lineOffsets.empty() ? 0 : static_cast<qsizetype>(_lineOffsets.size()) - 1; // The last entry is the end sentinel
+		return _wrappedText.lineCount();
 	}
 }
 
@@ -893,15 +864,15 @@ CLightningFastViewerWidget::TextColors CLightningFastViewerWidget::textColors(co
 
 void CLightningFastViewerWidget::drawTextLine(QPainter& painter, const TextColors& colors, qsizetype lineIndex, int y)
 {
-	const qsizetype lineEnd = _lineOffsets[lineIndex + 1];
-	const qsizetype textLength = _text.size();
-	const QChar* const textChars = _text.constData(); // QString::operator[] is the detaching overload here
+	const qsizetype lineEnd = _wrappedText.lineEnd(lineIndex);
+	const qsizetype textLength = _wrappedText.text().size();
+	const QChar* const textChars = _wrappedText.text().constData();
 
 	const int baseline = y + _fontMetrics.ascent();
 	const int originX = contentOriginX();
 	const qsizetype firstVisibleColumn = qMax(0, -originX / _charWidth);
 
-	const ColumnPosition start = measuringStart(lineIndex, [firstVisibleColumn](const ColumnPosition& position) { return position.column <= firstVisibleColumn; });
+	const CWrappedText::ColumnPosition start = _wrappedText.positionBeforeColumn(lineIndex, firstVisibleColumn);
 	qsizetype column = start.column;
 	qsizetype runStart = -1; // Offset where the pending run of literal ASCII begins; -1 when there is no pending run
 	qsizetype runColumn = 0;
@@ -937,7 +908,7 @@ void CLightningFastViewerWidget::drawTextLine(QPainter& painter, const TextColor
 			break;
 
 		const QChar ch = textChars[offset];
-		const int columns = columnsForChar(ch, offset + 1 < textLength ? textChars[offset + 1] : QChar(), column);
+		const int columns = _characterColumns.columnsForChar(ch, offset + 1 < textLength ? textChars[offset + 1] : QChar(), column);
 		if (columns == 0)
 			continue;
 
@@ -1019,7 +990,7 @@ void CLightningFastViewerWidget::updateLayoutAndScrollBars()
 
 	const qsizetype contentWidth = (_mode == Mode::Hex)
 		? _asciiStart + _charWidth * _bytesPerLine
-		: (_maxLineColumns + Layout::TEXT_HORIZONTAL_MARGIN_CHARS) * _charWidth;
+		: (_wrappedText.maxLineColumns() + Layout::TEXT_HORIZONTAL_MARGIN_CHARS) * _charWidth;
 
 	const int visibleWidth = visibleContentWidth();
 	horizontalScrollBar()->setRange(0, static_cast<int>(qMax<qsizetype>(0, contentWidth - visibleWidth)));
@@ -1086,80 +1057,20 @@ qsizetype CLightningFastViewerWidget::textPosToOffset(const QPoint& pos) const
 	if (line < 0 || line >= totalLines())
 		return -1;
 
-	return offsetAtColumn(line, qMax<qsizetype>(0, (pos.x() - contentOriginX()) / _charWidth));
-}
-
-template <typename IsReached>
-CLightningFastViewerWidget::ColumnPosition CLightningFastViewerWidget::measuringStart(qsizetype line, IsReached isReached) const
-{
-	const ColumnPosition lineStart{ .offset = _lineOffsets[line], .column = 0 };
-	const qsizetype lineEnd = _lineOffsets[line + 1];
-	if (lineEnd - lineStart.offset <= columnCheckpointInterval)
-		return lineStart;
-
-	const auto first = std::ranges::upper_bound(_columnCheckpoints, lineStart.offset, {}, &ColumnPosition::offset);
-	const auto firstPast = std::partition_point(first, _columnCheckpoints.end(), [&](const ColumnPosition& checkpoint) {
-		return checkpoint.offset < lineEnd && isReached(checkpoint);
-	});
-	return firstPast == first ? lineStart : *std::prev(firstPast);
-}
-
-qsizetype CLightningFastViewerWidget::offsetAtColumn(qsizetype line, qsizetype targetColumn) const
-{
-	const qsizetype lineEnd = _lineOffsets[line + 1];
-	const qsizetype textLength = _text.size();
-	const QChar* const chars = _text.constData();
-
-	const ColumnPosition start = measuringStart(line, [targetColumn](const ColumnPosition& position) { return position.column <= targetColumn; });
-	qsizetype column = start.column;
-	for (qsizetype offset = start.offset; offset < lineEnd; ++offset)
-	{
-		const int columns = columnsForChar(chars[offset], offset + 1 < textLength ? chars[offset + 1] : QChar(), column);
-		if (columns == 0)
-			continue;
-
-		if (targetColumn < column + columns)
-			return offset;
-
-		column += columns;
-	}
-
-	return lineEnd - 1;
-}
-
-qsizetype CLightningFastViewerWidget::columnOfOffset(qsizetype line, qsizetype offset) const
-{
-	const qsizetype textLength = _text.size();
-	const QChar* const chars = _text.constData();
-
-	const ColumnPosition start = measuringStart(line, [offset](const ColumnPosition& position) { return position.offset <= offset; });
-	qsizetype column = start.column;
-	for (qsizetype i = start.offset; i < offset; ++i)
-		column += columnsForChar(chars[i], i + 1 < textLength ? chars[i + 1] : QChar(), column);
-
-	return column;
+	return _wrappedText.offsetAtColumn(line, qMax<qsizetype>(0, (pos.x() - contentOriginX()) / _charWidth));
 }
 
 qsizetype CLightningFastViewerWidget::offsetLinesAway(qsizetype fromOffset, qsizetype lineDelta, qsizetype& column) const
 {
-	const qsizetype currentLine = findLineContainingOffset(fromOffset);
+	const qsizetype currentLine = _wrappedText.lineOfOffset(fromOffset);
 	if (currentLine < 0)
 		return fromOffset;
 
 	if (column < 0)
-		column = columnOfOffset(currentLine, fromOffset);
+		column = _wrappedText.columnOfOffset(currentLine, fromOffset);
 
 	const qsizetype targetLine = qBound(qsizetype(0), currentLine + lineDelta, totalLines() - 1);
-	return targetLine == currentLine ? fromOffset : offsetAtColumn(targetLine, column);
-}
-
-std::pair<qsizetype, qsizetype> CLightningFastViewerWidget::matchColumnsInLine(qsizetype line, MatchRange match) const
-{
-	const qsizetype lineEnd = _lineOffsets[line + 1];
-	const qsizetype matchEnd = qMin<qsizetype>(match.start + match.length, lineEnd);
-	const qsizetype from = columnOfOffset(line, qMax<qsizetype>(match.start, _lineOffsets[line]));
-	const bool coversLineBreak = matchEnd == lineEnd && _text[lineEnd - 1] == u'\n';
-	return { from, columnOfOffset(line, matchEnd) + (coversLineBreak ? 1 : 0) };
+	return targetLine == currentLine ? fromOffset : _wrappedText.offsetAtColumn(targetLine, column);
 }
 
 void CLightningFastViewerWidget::scrollToMatch(MatchRange match)
@@ -1175,7 +1086,7 @@ void CLightningFastViewerWidget::scrollToMatch(MatchRange match)
 	if (_mode == Mode::Hex)
 		return; // The hex layout is fitted to the viewport width
 
-	const auto [fromColumn, toColumn] = matchColumnsInLine(line, match);
+	const auto [fromColumn, toColumn] = _wrappedText.columnsOfRange(line, match.start, match.start + match.length);
 	const int fromX = static_cast<int>(fromColumn) * _charWidth;
 	const int matchWidth = static_cast<int>(toColumn - fromColumn) * _charWidth;
 	const int firstVisibleX = horizontalScrollBar()->value();
@@ -1186,7 +1097,7 @@ void CLightningFastViewerWidget::scrollToMatch(MatchRange match)
 
 qsizetype CLightningFastViewerWidget::lineOfOffset(qsizetype offset) const
 {
-	return _mode == Mode::Hex ? offset / _bytesPerLine : findLineContainingOffset(offset);
+	return _mode == Mode::Hex ? offset / _bytesPerLine : _wrappedText.lineOfOffset(offset);
 }
 
 void CLightningFastViewerWidget::ensureVisible(qsizetype offset)
@@ -1204,7 +1115,7 @@ void CLightningFastViewerWidget::ensureVisible(qsizetype offset)
 	if (_mode == Mode::Hex)
 		return; // The hex layout is fitted to the viewport width, so there is nothing to scroll to horizontally
 
-	const int x = static_cast<int>(columnOfOffset(line, offset)) * _charWidth;
+	const int x = static_cast<int>(_wrappedText.columnOfOffset(line, offset)) * _charWidth;
 	const int firstVisibleX = horizontalScrollBar()->value();
 	const int visibleWidth = visibleContentWidth();
 	if (x < firstVisibleX)
@@ -1228,7 +1139,7 @@ void CLightningFastViewerWidget::copySelection(Region format)
 
 	if (_mode == Mode::Text)
 	{
-		QApplication::clipboard()->setText(_text.mid(start, count));
+		QApplication::clipboard()->setText(_wrappedText.text().mid(start, count));
 		return;
 	}
 
@@ -1332,175 +1243,36 @@ bool CLightningFastViewerWidget::isSelected(qsizetype offset) const
 	return offset >= _selection.first() && offset <= _selection.last();
 }
 
-int CLightningFastViewerWidget::columnsForChar(QChar ch, QChar next, qsizetype column) const
-{
-	const char16_t code = ch.unicode();
-	if (isPrintableAscii(code)) [[likely]]
-		return 1;
-
-	switch (code)
-	{
-	case u'\n':
-		return 0;
-	case u'\r':
-		return next == u'\n' ? 0 : 1; // A CR before LF is part of the line terminator, a lone CR is content
-	case u'\t':
-		return static_cast<int>(_tabWidth - column % _tabWidth);
-	default:
-		break;
-	}
-
-	if (code < 0x20 || code == 0x7F)
-		return 1; // Painted as a stand-in glyph
-
-	return columnsForNonAsciiChar(ch);
-}
-
-int CLightningFastViewerWidget::columnsForNonAsciiChar(QChar ch) const
-{
-	if (ch.isLowSurrogate())
-		return 0; // The pair occupies the columns claimed by its high surrogate
-	if (ch.isHighSurrogate())
-		return 2; // Measuring would require the whole pair; non-BMP characters are double width in practice
-
-	if (_charColumns.empty())
-		_charColumns.resize(0x10000, 0);
-
-	uint8_t& columns = _charColumns[ch.unicode()];
-	if (columns == 0)
-	{
-		columns = isSubstituted(ch)
-			? uint8_t{ 1 }
-			: static_cast<uint8_t>(qBound(1, (_fontMetrics.horizontalAdvance(ch) + _charWidth / 2) / _charWidth, 255));
-	}
-
-	return columns;
-}
-
 void CLightningFastViewerWidget::rebuildLineIndexIfNeeded()
 {
 	if (_mode != Mode::Text)
 		return;
 
-	_lineLabelColumnWidth = lineLabelColumnWidth(decimalDigits(_logicalLineCount), _charWidth);
+	_lineLabelColumnWidth = lineLabelColumnWidth(decimalDigits(_wrappedText.logicalLineCount()), _charWidth);
 
 	if (!_geometrySettled)
 		return;
 
 	const qsizetype maxColumns = _wordWrap
 		? qMax<qsizetype>(1, (visibleContentWidth() - _charWidth * Layout::TEXT_HORIZONTAL_MARGIN_CHARS) / _charWidth)
-		: Layout::NO_WRAP_COLUMNS;
-
-	if (maxColumns == _wrappedForMaxColumns)
-		return;
-
-	_wrappedForMaxColumns = maxColumns;
-	_lineOffsets.clear();
-	_logicalLineNumbers.clear();
-	_columnCheckpoints.clear();
-	_maxLineColumns = 0;
-
-	const qsizetype textLength = _text.length();
-	if (textLength == 0)
-		return;
-
-	qsizetype lineStart = 0;
-	qsizetype column = 0;           // Columns occupied by the current line so far
-	qsizetype breakPos = -1;        // Last position the current line may be broken after; -1 when there is none
-	qsizetype columnsBeforeBreak = 0; // Excludes the break character itself, which is whitespace hanging past the margin
-
-	_lineOffsets.push_back(0);
-	_logicalLineNumbers.push_back(1);
-
-	uint32_t logicalLine = 1;
-	// Both pushes describe the line that starts at nextLineStart; a soft break carries the number of the line it continues
-	const auto endLine = [&](qsizetype endedLineColumns, qsizetype nextLineStart, bool hardBreak) {
-		_maxLineColumns = qMax(_maxLineColumns, endedLineColumns);
-		_lineOffsets.push_back(nextLineStart);
-		if (hardBreak)
-			++logicalLine;
-		_logicalLineNumbers.push_back(logicalLine);
-		lineStart = nextLineStart;
-		column = 0;
-		breakPos = -1;
-	};
-
-	const QChar* const chars = _text.constData(); // QString::operator[] is the detaching overload here, and setText leaves _text shared
-
-	for (qsizetype i = 0; i < textLength; ++i)
-	{
-		const QChar ch = chars[i];
-		const int columns = columnsForChar(ch, i + 1 < textLength ? chars[i + 1] : QChar(), column);
-		column += columns;
-
-		if (ch == u'\n')
-		{
-			endLine(column, i + 1, true);
-			continue;
-		}
-
-		if (ch == u' ' || ch == u'\t')
-		{
-			breakPos = i;
-			columnsBeforeBreak = column - columns;
-		}
-
-		if (column > maxColumns && i > lineStart)
-		{
-			// Both branches rewind: a tab's width depends on the column it starts at, so the carried-over text is measured again against the new line
-			if (breakPos > lineStart)
-			{
-				i = breakPos; // Must precede endLine, which clears breakPos
-				endLine(columnsBeforeBreak, i + 1, false); // The character broken after stays on the line it ends
-			}
-			else
-			{
-				endLine(column - columns, i, false);
-				--i;
-			}
-		}
-	}
-
-	_maxLineColumns = qMax(_maxLineColumns, column);
-	if (_lineOffsets.back() != textLength)
-		_lineOffsets.push_back(textLength);
-
-	// One number per visual line. endLine pushed one more when the text ends on a line break, the sentinel taking that line's place.
-	_logicalLineNumbers.resize(_lineOffsets.size() - 1);
-
-	// Not in the loop above: one more test per character there makes indexing 7-14% slower for every text
-	for (size_t line = 0; line + 1 < _lineOffsets.size(); ++line)
-	{
-		// Each checkpoint is measured from the one before it
-		for (qsizetype offset = _lineOffsets[line] + columnCheckpointInterval; offset < _lineOffsets[line + 1]; offset += columnCheckpointInterval)
-			_columnCheckpoints.push_back({ .offset = offset, .column = columnOfOffset(static_cast<qsizetype>(line), offset) });
-	}
+		: CWrappedText::noWrapping;
+	_wrappedText.wrap(maxColumns);
 }
 
 void CLightningFastViewerWidget::updateFontMetrics()
 {
 	_fontMetrics = QFontMetrics(font());
+	_characterColumns.setFontMetrics(_fontMetrics);
 	_lineHeight = _fontMetrics.height();
-	_charWidth = _fontMetrics.horizontalAdvance('0');
-	assert_r(_lineHeight > 0 && _charWidth > 0);
+	_charWidth = _characterColumns.columnWidth();
+	assert_r(_lineHeight > 0);
 
 	// A character's exact width can be fractional: a long run drawn at that width would drift off the columns
 	_paintFont = font();
 	_paintFont.setLetterSpacing(QFont::AbsoluteSpacing, _charWidth - QFontMetricsF{ font() }.horizontalAdvance(u'0'));
 
 	_glyphs = GlyphSubstitution::buildTable(_fontMetrics, _charWidth);
-	_charColumns.clear();
-	_wrappedForMaxColumns = -1; // Measured column counts, and the wrap width itself, follow the font
-}
-
-qsizetype CLightningFastViewerWidget::findLineContainingOffset(qsizetype offset) const
-{
-	if (offset < 0 || offset >= _text.size())
-		return -1;
-
-	// The trailing sentinel guarantees a hit for any offset within the text
-	const auto line = std::upper_bound(_lineOffsets.begin(), _lineOffsets.end(), offset);
-	return line - _lineOffsets.begin() - 1;
+	_wrappedText.dropLines();
 }
 
 void CLightningFastViewerWidget::moveToStart()
@@ -1623,7 +1395,7 @@ FindResult CLightningFastViewerWidget::find(const QString& exp, QTextDocument::F
 
 	const bool backward = options & QTextDocument::FindBackward;
 	const CTextMatcher matcher{ exp, options };
-	return goToNearestMatch([&](qsizetype from, qsizetype stopAt) { return nearestMatch(matcher, _text, from, stopAt, backward); }, backward, wrapAround);
+	return goToNearestMatch([&](qsizetype from, qsizetype stopAt) { return nearestMatch(matcher, _wrappedText.text(), from, stopAt, backward); }, backward, wrapAround);
 }
 
 FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QTextDocument::FindFlags options, bool wrapAround)
@@ -1641,7 +1413,7 @@ FindResult CLightningFastViewerWidget::find(const QRegularExpression& exp, QText
 	const CTextMatcher matcher{ exp, options };
 
 	// The matches that a regex search for whole words steps through depend on where it starts, so after wrapping around there may be one where the first search found none
-	const auto searchFrom = [&](qsizetype from, qsizetype /*stopAt*/) { return nearestMatch(matcher, _text, from, backward ? -1 : _text.size(), backward); };
+	const auto searchFrom = [&](qsizetype from, qsizetype /*stopAt*/) { return nearestMatch(matcher, _wrappedText.text(), from, backward ? -1 : _wrappedText.text().size(), backward); };
 	return goToNearestMatch(searchFrom, backward, wrapAround);
 }
 
@@ -1697,7 +1469,7 @@ MatchCount CLightningFastViewerWidget::countMatches(const QString& exp, QTextDoc
 		return continueBackgroundCount(counting);
 
 	const CTextMatcher matcher{ exp, options };
-	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) { return countLiteralMatches(matcher, _text, from, onMatch, deadline); });
+	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) { return countLiteralMatches(matcher, _wrappedText.text(), from, onMatch, deadline); });
 }
 
 MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& exp, QTextDocument::FindFlags options, QDeadlineTimer deadline)
@@ -1713,7 +1485,7 @@ MatchCount CLightningFastViewerWidget::countMatches(const QRegularExpression& ex
 	return continueMatchCount(counting, [&](qsizetype from, auto onMatch) {
 		// Checks the deadline between matches: a long stretch without one is searched to its end.
 		// Never stops at 'from' itself: an empty match there is the one the call resumed at, and the next call would find it again.
-		const auto [countedUpTo, gaveUp] = matcher.forEachMatch(_text, from, _text.size(), onMatch, [from, deadline](qsizetype nextFrom) { return nextFrom > from && deadline.hasExpired(); });
+		const auto [countedUpTo, gaveUp] = matcher.forEachMatch(_wrappedText.text(), from, _wrappedText.text().size(), onMatch, [from, deadline](qsizetype nextFrom) { return nextFrom > from && deadline.hasExpired(); });
 		counting.gaveUp = gaveUp;
 		return countedUpTo;
 	});
@@ -1760,17 +1532,18 @@ MatchDescription CLightningFastViewerWidget::describeMatch(MatchRange match, qsi
 		return { tr("offset %1").arg(match.start), excerpt, match.start - from, match.length };
 	}
 
+	const QString& text = _wrappedText.text();
 	const auto isLineBreak = [](QChar ch) { return ch == QLatin1Char{ '\n' } || ch == QLatin1Char{ '\r' }; };
 	qsizetype from = match.start;
-	while (from > 0 && match.start - from < contextLength && !isLineBreak(_text[from - 1]))
+	while (from > 0 && match.start - from < contextLength && !isLineBreak(text[from - 1]))
 		--from;
 	qsizetype to = matchEnd;
-	while (to < _text.size() && to - matchEnd < contextLength && !isLineBreak(_text[to]))
+	while (to < text.size() && to - matchEnd < contextLength && !isLineBreak(text[to]))
 		++to;
 
-	const qsizetype line = findLineContainingOffset(match.start);
-	const QString location = line >= 0 ? tr("line %1").arg(_logicalLineNumbers[line]) : QString{};
-	return { location, _text.mid(from, to - from), match.start - from, match.length };
+	const qsizetype line = _wrappedText.lineOfOffset(match.start);
+	const QString location = line >= 0 ? tr("line %1").arg(_wrappedText.logicalLineNumber(line)) : QString{};
+	return { location, text.mid(from, to - from), match.start - from, match.length };
 }
 
 void CLightningFastViewerWidget::selectMatch(MatchRange match)
@@ -1790,7 +1563,7 @@ qsizetype CLightningFastViewerWidget::contentSize() const
 {
 	if (_mode == Mode::Hex)
 		return _bytes ? static_cast<qsizetype>(_bytes->size()) : 0;
-	return _text.size();
+	return _wrappedText.text().size();
 }
 
 void CLightningFastViewerWidget::setCountedMatchesHighlighted(bool highlighted)
