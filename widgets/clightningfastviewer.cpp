@@ -170,7 +170,7 @@ QFont CLightningFastViewerWidget::preferredFixedFont(const QFont& reference)
 }
 
 CLightningFastViewerWidget::CLightningFastViewerWidget(QWidget* parent)
-	: QAbstractScrollArea(parent), _fontMetrics(font()), _characterColumns{ QFontMetrics{ font() } }, _text{ _characterColumns }
+	: QAbstractScrollArea(parent), _characterColumns{ QFontMetrics{ font() } }, _text{ _characterColumns }, _fontMetrics(font())
 {
 	setFont(preferredFixedFont(font()));
 	updateFontMetrics(); // Not redundant with the FontChange handler: setFont skips the event when the font already equals the new one

@@ -291,7 +291,7 @@ TEST_CASE("The lines of a text read in pages are numbered once they are counted"
 		paged.numberLines(lineBreaks);
 		const qsizetype line = paged.lineOfPosition(position);
 		const int64_t start = paged.lineStart(line);
-		const bool startsLogicalLine = start == 0 || source->bytes[start - 1] == '\n';
+		const bool startsLogicalLine = start == 0 || source->bytes.at(start - 1) == '\n';
 		CAPTURE(start);
 		REQUIRE(paged.line(line).logicalLineNumber() == (startsLogicalLine ? std::optional{ source->bytes.first(start).count('\n') + 1 } : std::nullopt));
 		position = paged.lineEnd(line);

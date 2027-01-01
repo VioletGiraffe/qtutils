@@ -104,7 +104,7 @@ std::optional<CPagedText::Page> CPagedText::readPage(int64_t index) const
 	const int64_t nominalStart = index * _pageSize;
 	const int64_t nominalEnd = std::min(nominalStart + _pageSize, textSize);
 
-	const int64_t blockEnd = std::min(nominalEnd + maxLineBreakDistance + CTextBlockDecoder::maxCharBytes, textSize); // The first character past nominalEnd can start further on
+	const int64_t blockEnd = std::min<int64_t>(nominalEnd + maxLineBreakDistance + CTextBlockDecoder::maxCharBytes, textSize); // The first character past nominalEnd can start further on
 	const int64_t blockStart = std::max<int64_t>(nominalStart - CTextBlockDecoder::maxCharBytes, 0); // With the character before the page, which can be a line break
 	const std::optional<CTextBlock> block = CTextBlock::read(*_source, _decoder, blockStart, blockEnd);
 	if (!block)

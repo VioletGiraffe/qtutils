@@ -71,7 +71,7 @@ public:
 		const QByteArray needle = QByteArrayLiteral("needle");
 		for (const int64_t position : _needles)
 		{
-			for (int64_t i = std::max(position, offset); i < std::min(position + needle.size(), offset + count); ++i)
+			for (int64_t i = std::max(position, offset); i < std::min<int64_t>(position + needle.size(), offset + count); ++i)
 				bytes[static_cast<qsizetype>(i - offset)] = needle[static_cast<qsizetype>(i - position)];
 		}
 		return bytes;
