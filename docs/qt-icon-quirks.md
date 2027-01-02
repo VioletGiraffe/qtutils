@@ -35,5 +35,5 @@ Known `QIcon` and `QPixmap` traps with their remedies.
 
 `QSystemTrayIcon` gives Windows an icon that is too large when the scaling is above 100% (Qt 6.12.1). `QWindowsSystemTrayIcon::createIcon()` takes the
 small icon size, which is already in screen pixels, and `QIcon::pixmap(size)` multiplies it by the device pixel ratio again: 25 px instead of 20
-at 125%. Set an icon with a single frame of the right size, `icon.pixmap(QSize(size, size), 1.0)`: `QIcon` never enlarges a frame, so
-exactly that one is passed on.
+at 125%. Set the icon returned by `WidgetUtils::iconForSystemTray()`. It has a single frame of the right size: `QIcon` never enlarges a
+frame, so exactly that one is passed on.

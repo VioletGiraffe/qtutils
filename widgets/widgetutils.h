@@ -11,6 +11,7 @@ RESTORE_COMPILER_WARNINGS
 #include <vector>
 
 class QDropEvent;
+class QIcon;
 class QLayout;
 class QMainWindow;
 class QObject;
@@ -60,6 +61,10 @@ namespace WidgetUtils
 	// On macOS, has the system convert every window from sRGB to the display: Qt's default is the display's own color space.
 	// Must run before the first window is created.
 	void tagWindowsAsSrgb();
+
+	// The icon to set on a QSystemTrayIcon for `icon` to be shown sharp.
+	// On Windows: a single image, sized for the tray at the primary screen's scale at the time of the call. Elsewhere: `icon` itself.
+	[[nodiscard]] QIcon iconForSystemTray(const QIcon& icon);
 
 	// For the drag enter, drag move and drop events of a widget that only reads what is dropped.
 	// Accepts event as a copy, or ignores it when the source offers no copy.

@@ -7,8 +7,10 @@ DISABLE_COMPILER_WARNINGS
 #include <QColorSpace>
 #include <QDropEvent>
 #include <QEvent>
+#include <QIcon>
 #include <QLayout>
 #include <QMainWindow>
+#include <QPixmap>
 #include <QScreen>
 #include <QStyle>
 #include <QSurfaceFormat>
@@ -106,6 +108,18 @@ void WidgetUtils::tagWindowsAsSrgb()
 	QSurfaceFormat format = QSurfaceFormat::defaultFormat();
 	format.setColorSpace(QColorSpace::SRgb);
 	QSurfaceFormat::setDefaultFormat(format);
+#endif
+}
+
+QIcon WidgetUtils::iconForSystemTray(const QIcon& icon)
+{
+#ifdef Q_OS_WIN
+	// Qt multiplies the tray icon's size in screen pixels by the device pixel ratio once more, and would pass a frame that is too large (6.12.1).
+	// It passes the right one if there is no other: QIcon never enlarges a frame.
+	const int size = qRound(16 * QGuiApplication::primaryScreen()->devicePixelRatio());
+	return icon.pixmap(QSize{ size, size }, 1.0);
+#else
+	return icon;
 #endif
 }
 

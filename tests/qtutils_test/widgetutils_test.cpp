@@ -8,8 +8,12 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QDropEvent>
+#include <QGuiApplication>
+#include <QIcon>
 #include <QMimeData>
+#include <QPixmap>
 #include <QPointF>
+#include <QScreen>
 RESTORE_COMPILER_WARNINGS
 
 TEST_CASE("acceptDropAsCopy() accepts a copy although a move is proposed", "[widgetutils]")
@@ -32,3 +36,23 @@ TEST_CASE("acceptDropAsCopy() refuses a drop that cannot be a copy", "[widgetuti
 	WidgetUtils::acceptDropAsCopy(&drop);
 	CHECK_FALSE(drop.isAccepted());
 }
+
+#ifdef Q_OS_WIN
+// Must also hold with the environment variable QT_SCALE_FACTOR set to 1.25, 1.5, 1.75 or 2
+TEST_CASE("iconForSystemTray() has the size of the tray only", "[widgetutils]")
+{
+	QIcon icon;
+	for (const int size : { 16, 20, 24, 28, 32, 48, 64, 256 })
+	{
+		QPixmap pixmap{ size, size };
+		pixmap.fill(Qt::red);
+		icon.addPixmap(pixmap);
+	}
+
+	const int size = qRound(16 * QGuiApplication::primaryScreen()->devicePixelRatio());
+	const QSize traySize{ size, size };
+	const QIcon trayIcon = WidgetUtils::iconForSystemTray(icon);
+	CHECK(trayIcon.availableSizes() == QList<QSize>{ traySize });
+	CHECK(trayIcon.pixmap(traySize).size() == traySize); // The same call as in Qt's code for the Windows tray
+}
+#endif
